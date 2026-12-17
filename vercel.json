@@ -1,0 +1,43 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "pnpm run setup:vercel-db && pnpm run build:vercel",
+  "framework": null,
+  "functions": {
+    "api/index.mjs": {
+      "includeFiles": "artifacts/api-server/{dist,public}/**",
+      "maxDuration": 60
+    }
+  },
+  "headers": [
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ],
+      "source": "/assets/(.*)"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ],
+      "source": "/index.html"
+    }
+  ],
+  "installCommand": "python3 -m zipfile -e frearena-vercel-staging-source.zip . && corepack enable && corepack prepare pnpm@10.34.10 --activate && pnpm install --frozen-lockfile",
+  "outputDirectory": "artifacts/freefire-tournament/dist/public",
+  "rewrites": [
+    {
+      "destination": "/api/index.mjs",
+      "source": "/api/(.*)"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/((?!api/|assets/).*)"
+    }
+  ]
+}
