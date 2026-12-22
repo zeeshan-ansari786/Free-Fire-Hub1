@@ -1,94 +1,91 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useGetGlobalLeaderboard, getGetGlobalLeaderboardQueryKey } from "@workspace/api-client-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Trophy, Medal, Target, IndianRupee, Users } from "lucide-react";
+import { Trophy } from "lucide-react";
+import { EmptyState, ErrorState, PaginationControls } from "@/components/query-state";
+import { useAuth } from "@/hooks/use-auth";
+import { formatMoney } from "@/lib/product";
+
+const LIMIT = 25;
 
 export default function Leaderboard() {
+  const { user } = useAuth();
   const [page, setPage] = useState(1);
-  const { data, isLoading } = useGetGlobalLeaderboard(
-    { page, limit: 50 },
-    { query: { queryKey: getGetGlobalLeaderboardQueryKey({ page, limit: 50 }) } }
+  const [search, setSearch] = useState("");
+  const query = useGetGlobalLeaderboard(
+    { page, limit: LIMIT },
+    { query: { queryKey: getGetGlobalLeaderboardQueryKey({ page, limit: LIMIT }), placeholderData: (prev) => prev } }
   );
+  const players = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = query.data?.players ?? [];
+    return q ? list.filter(p => `${p.user.inGameName} ${p.user.freeFireUid}`.toLowerCase().includes(q)) : list;
+  }, [query.data, search]);
+  const total = (query.data as { total?: number } | undefined)?.total;
+  const totalPages = total != null ? Math.max(1, Math.ceil(total / LIMIT)) : (query.data?.players?.length === LIMIT ? page + 1 : page);
 
   return (
-    <div className="space-y-8 max-w-5xl mx-auto">
-      <div className="text-center space-y-4">
-        <div className="inline-flex mx-auto bg-secondary/10 p-4 rounded-full w-fit neon-border-green mb-2">
-          <Trophy className="h-10 w-10 text-secondary" />
-        </div>
-        <h1 className="text-4xl md:text-5xl font-black uppercase font-display tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-secondary via-primary to-secondary drop-shadow-[0_0_10px_rgba(57,255,20,0.4)]">
-          Global Rankings
-        </h1>
-        <p className="text-muted-foreground font-mono max-w-xl mx-auto">
-          The top predators in the arena. Earn points by playing matches, securing kills, and placing high.
-        </p>
+    <div className="mx-auto max-w-5xl space-y-8 pb-12">
+      <div className="space-y-3 text-center">
+        <Trophy className="mx-auto h-10 w-10 text-success" aria-hidden />
+        <h1 className="font-display text-4xl font-black font-bold sm:text-5xl">Global rankings</h1>
+        <p className="mx-auto max-w-xl text-muted-foreground">Ranked from published tournament results: placement points plus kills, with earnings shown separately.</p>
       </div>
 
-      <Card className="bg-card/80 backdrop-blur border-border/50 neon-border">
-        <CardContent className="p-0 sm:p-6 overflow-x-auto">
-          {isLoading ? (
-            <div className="p-8 space-y-4">
-              {[1, 2, 3, 4, 5].map(i => (
-                <div key={i} className="h-12 w-full bg-border/20 rounded animate-pulse" />
-              ))}
-            </div>
-          ) : !data?.players?.length ? (
-            <div className="p-12 text-center text-muted-foreground font-mono uppercase tracking-widest">
-              Leaderboard is currently empty.
-            </div>
+      <div className="mx-auto max-w-md space-y-2">
+        <Label htmlFor="lb-search">Search this page by IGN or UID</Label>
+        <Input id="lb-search" type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Player name or UID…" className="min-h-11" />
+      </div>
+
+      <Card className="border-border/50 bg-card/80">
+        <CardContent className="space-y-4 p-4 sm:p-6">
+          {query.isLoading ? (
+            <div className="space-y-3" role="status" aria-label="Loading rankings">{[1,2,3,4,5].map(i => <div key={i} className="h-12 animate-pulse rounded bg-border/20" />)}</div>
+          ) : query.isError ? (
+            <ErrorState error={query.error} title="Rankings could not be loaded" onRetry={() => query.refetch()} retrying={query.isFetching} />
+          ) : players.length === 0 ? (
+            <EmptyState title={search ? "No player matches" : "Leaderboard is empty"}
+              description={search ? "No player on this page matches your search. Try another page or clear the search." : "Once tournament results are published, ranked players will appear here."} />
           ) : (
-            <Table className="min-w-[600px]">
-              <TableHeader className="border-b-primary/30 bg-background/50">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-20 font-mono text-primary uppercase text-center">Rank</TableHead>
-                  <TableHead className="font-mono text-primary uppercase">Player</TableHead>
-                  <TableHead className="font-mono text-primary uppercase text-right">Points</TableHead>
-                  <TableHead className="font-mono text-primary uppercase text-right">Kills</TableHead>
-                  <TableHead className="font-mono text-primary uppercase text-right">Matches</TableHead>
-                  <TableHead className="font-mono text-primary uppercase text-right">Earnings</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data?.players.map((player, idx) => {
-                  const isTop3 = player.rank <= 3;
-                  return (
-                    <TableRow 
-                      key={player.user.id} 
-                      className={`font-mono border-b-border/30 hover:bg-primary/5 transition-colors cursor-pointer
-                        ${player.rank === 1 ? 'bg-secondary/10 hover:bg-secondary/20' : ''}`}
-                    >
-                      <TableCell className="text-center font-bold">
-                        {player.rank === 1 ? <Medal className="h-6 w-6 text-secondary mx-auto" /> :
-                         player.rank === 2 ? <Medal className="h-6 w-6 text-zinc-300 mx-auto" /> :
-                         player.rank === 3 ? <Medal className="h-6 w-6 text-amber-600 mx-auto" /> :
-                         <span className="text-muted-foreground opacity-50">#{player.rank}</span>}
-                      </TableCell>
-                      <TableCell>
-                        <Link href={`/profile/${player.user.id}`} className="flex items-center gap-3 group">
-                          <span className={`font-bold font-display tracking-wider text-lg transition-colors group-hover:text-primary
-                            ${player.rank === 1 ? 'text-secondary neon-text-green' : 'text-foreground'}`}>
-                            {player.user.inGameName}
-                          </span>
-                        </Link>
-                      </TableCell>
-                      <TableCell className="text-right text-primary font-bold text-lg">{player.totalPoints}</TableCell>
-                      <TableCell className="text-right text-muted-foreground">
-                        <div className="flex items-center justify-end gap-1"><Target className="h-3 w-3" />{player.totalKills}</div>
-                      </TableCell>
-                      <TableCell className="text-right text-muted-foreground">
-                        <div className="flex items-center justify-end gap-1"><Users className="h-3 w-3" />{player.matchesPlayed}</div>
-                      </TableCell>
-                      <TableCell className="text-right font-bold text-secondary">
-                        {player.totalEarnings > 0 ? `₹${player.totalEarnings}` : '-'}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+            <div className="overflow-x-auto">
+              <Table className="min-w-[620px]">
+                <caption className="sr-only">Global player rankings, page {page}</caption>
+                <TableHeader><TableRow>
+                  <TableHead scope="col" className="text-center">Rank</TableHead>
+                  <TableHead scope="col">Player</TableHead>
+                  <TableHead scope="col" className="text-right">Points</TableHead>
+                  <TableHead scope="col" className="text-right">Kills</TableHead>
+                  <TableHead scope="col" className="text-right">Matches</TableHead>
+                  <TableHead scope="col" className="text-right">Earnings</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>
+                  {players.map(player => {
+                    const isMe = user?.id === player.user.id;
+                    return (
+                      <TableRow key={player.user.id} className={`font-mono ${player.rank === 1 ? "bg-success/10" : ""} ${isMe ? "outline outline-1 outline-primary/60" : ""}`}>
+                        <TableCell className="text-center font-bold">#{player.rank}</TableCell>
+                        <TableCell>
+                          <Link href={`/profile/${player.user.id}`} className="inline-flex min-h-11 items-center gap-2 font-display text-lg font-bold tracking-wider hover:text-primary-text">
+                            <span className="break-all">{player.user.inGameName}</span>
+                            {isMe && <span className="rounded border border-primary/50 px-1.5 py-0.5 font-mono text-[11px] uppercase text-primary-text">You</span>}
+                          </Link>
+                        </TableCell>
+                        <TableCell className="text-right text-lg font-bold text-primary-text">{player.totalPoints}</TableCell>
+                        <TableCell className="text-right text-muted-foreground">{player.totalKills}</TableCell>
+                        <TableCell className="text-right text-muted-foreground">{player.matchesPlayed}</TableCell>
+                        <TableCell className="text-right font-bold text-success">{player.totalEarnings > 0 ? formatMoney(player.totalEarnings) : "—"}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
           )}
+          <PaginationControls page={page} totalPages={totalPages} total={total} onPage={setPage} label="Leaderboard pages" />
         </CardContent>
       </Card>
     </div>

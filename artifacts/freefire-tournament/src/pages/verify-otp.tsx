@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,12 +26,13 @@ export default function VerifyOtp() {
 
   // Read email from session storage (set by register/login pages)
   useEffect(() => {
-    const stored = sessionStorage.getItem("pendingVerificationEmail");
-    if (!stored) {
-      setLocation("/register");
-      return;
-    }
+    const stored = sessionStorage.getItem("pendingVerificationEmail") ?? new URLSearchParams(window.location.search).get("email") ?? "";
     setEmail(stored);
+    const until = Number(sessionStorage.getItem("otpResendUntil") ?? 0);
+    const remaining = Math.ceil((until - Date.now()) / 1000);
+    if (remaining > 0 && remaining <= RESEND_COOLDOWN) setCooldown(remaining);
+    else if (until && remaining <= 0) { setCooldown(0); setCanResend(true); }
+    inputRefs.current[0]?.focus();
   }, [setLocation]);
 
   // Cooldown timer
@@ -123,6 +124,7 @@ export default function VerifyOtp() {
       toast({ title: "OTP sent!", description: "A new OTP has been sent to your email." });
       setCooldown(RESEND_COOLDOWN);
       setCanResend(false);
+      sessionStorage.setItem("otpResendUntil", String(Date.now() + RESEND_COOLDOWN * 1000));
     } catch (err: unknown) {
       const apiErr = err as { data?: { error?: string } };
       toast({
@@ -137,50 +139,66 @@ export default function VerifyOtp() {
 
   return (
     <div className="flex items-center justify-center min-h-[75vh]">
-      <Card className="w-full max-w-md neon-border bg-card/80 backdrop-blur">
+      <Card className="w-full max-w-md border border-border bg-card/80 backdrop-blur">
         <CardHeader className="text-center space-y-4">
-          <div className="mx-auto bg-secondary/10 p-4 rounded-full w-fit neon-border-green">
-            <ShieldCheck className="h-8 w-8 text-secondary" />
+          <div className="mx-auto bg-success/10 p-4 rounded-full w-fit border border-success/40">
+            <ShieldCheck className="h-8 w-8 text-success" />
           </div>
           <div>
-            <CardTitle className="text-2xl font-bold uppercase tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-secondary to-primary">
+            <CardTitle className="text-2xl font-bold font-bold text-transparent bg-clip-text bg-gradient-to-r from-secondary to-primary">
               Verify Your Email
             </CardTitle>
             <CardDescription className="font-mono mt-2 text-muted-foreground text-sm">
               We sent a 6-digit OTP to
             </CardDescription>
             <div className="flex items-center justify-center gap-2 mt-1">
-              <MailOpen className="h-4 w-4 text-primary" />
-              <span className="font-mono text-primary text-sm font-semibold">{email}</span>
+              <MailOpen className="h-4 w-4 text-primary-text" />
+              <span className="font-mono text-primary-text text-sm font-semibold">{email}</span>
             </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
           {/* OTP input boxes */}
-          <div className="flex justify-center gap-3" onPaste={handlePaste}>
+          {!email ? (
+            <div className="space-y-3 text-center">
+              <p className="text-sm text-muted-foreground">We do not know which email to verify. Log in or register again and a new code will be sent.</p>
+              <div className="flex justify-center gap-3">
+                <Button asChild className="min-h-11"><Link href="/login">Log in</Link></Button>
+                <Button asChild variant="outline" className="min-h-11"><Link href="/register">Register</Link></Button>
+              </div>
+            </div>
+          ) : (<>
+          <form onSubmit={e => { e.preventDefault(); void handleVerify(); }}>
+          <fieldset>
+            <legend className="sr-only">Six-digit verification code sent to {email}</legend>
+          <div className="flex justify-center gap-1.5 sm:gap-3" onPaste={handlePaste}>
             {otp.map((digit, i) => (
               <Input
                 key={i}
                 ref={el => { inputRefs.current[i] = el; }}
                 type="text"
                 inputMode="numeric"
+                autoComplete={i === 0 ? "one-time-code" : "off"}
+                aria-label={`Digit ${i + 1} of 6`}
                 maxLength={1}
                 value={digit}
                 onChange={e => handleOtpChange(i, e.target.value)}
                 onKeyDown={e => handleKeyDown(i, e)}
-                className="w-12 h-14 text-center text-2xl font-bold font-mono bg-background/50 border-primary/30 focus-visible:ring-secondary focus-visible:border-secondary caret-transparent"
+                className="h-14 w-11 min-w-0 px-0 text-center sm:w-12 text-2xl font-bold font-mono bg-background/50 border-primary/30 focus-visible:ring-secondary focus-visible:border-secondary caret-transparent"
                 style={{ letterSpacing: 0 }}
               />
             ))}
           </div>
+          </fieldset>
 
           <Button
-            onClick={handleVerify}
-            className="w-full bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold uppercase tracking-widest clip-path-slant h-12 rounded-none shadow-[0_0_15px_rgba(57,255,20,0.4)]"
+            type="submit"
+            className="w-full bg-secondary hover:bg-success/90 text-secondary-foreground font-bold font-bold h-12 rounded-xl"
             disabled={isVerifying || otpValue.length < 6}
           >
             {isVerifying ? "Verifying..." : "Verify & Enter Arena"}
           </Button>
+          </form>
 
           {/* Resend */}
           <div className="text-center space-y-2">
@@ -191,7 +209,7 @@ export default function VerifyOtp() {
                 size="sm"
                 onClick={handleResend}
                 disabled={isResending}
-                className="text-primary hover:text-secondary font-mono gap-2"
+                className="min-h-11 text-primary-text hover:text-success font-mono gap-2"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 {isResending ? "Sending..." : "Resend OTP"}
@@ -204,9 +222,12 @@ export default function VerifyOtp() {
             )}
           </div>
 
-          <p className="text-xs text-center text-muted-foreground/60 font-mono">
-            OTP expires in 5 minutes. Check spam/junk if you don't see it.
+          <p className="text-xs text-center text-muted-foreground font-mono">
+            The code expires soon. Check spam/junk if you don't see it. Wrong email?{" "}
+            <Link href="/register" className="text-primary-text underline">Register again</Link> or{" "}
+            <Link href="/support" className="text-primary-text underline">contact support</Link>.
           </p>
+          </>)}
         </CardContent>
       </Card>
     </div>

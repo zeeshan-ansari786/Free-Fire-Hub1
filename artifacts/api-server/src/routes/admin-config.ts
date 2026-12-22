@@ -1,153 +1,151 @@
 import { Router, type IRouter } from "express";
 import { db, adminConfigTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { z, upiIdSchema } from "@workspace/api-zod";
 import { requireAdmin } from "../middlewares/requireAuth";
-import multer from "multer";
-import path from "path";
-import fs from "fs";
+import { parseBody } from "../lib/errors";
+import { config } from "../lib/config";
+import { imageUpload, savePublicImage, deletePublicImageByUrl } from "../lib/uploads";
+import { logAudit } from "../lib/audit";
 
 const router: IRouter = Router();
-
-const uploadsDir = path.join(process.cwd(), "public", "uploads");
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname) || ".png";
-    cb(null, `qr-code-${Date.now()}${ext}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB max
-  fileFilter: (_req, file, cb) => {
-    const allowed = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-    cb(null, allowed.includes(file.mimetype));
-  },
-});
+const upload = imageUpload(2 * 1024 * 1024);
 
 async function getConfig(key: string): Promise<string | null> {
   const [row] = await db.select().from(adminConfigTable).where(eq(adminConfigTable.key, key));
   return row?.value ?? null;
 }
 
-async function setConfig(key: string, value: string): Promise<void> {
-  const existing = await getConfig(key);
-  if (existing !== null) {
-    await db.update(adminConfigTable).set({ value, updatedAt: new Date() }).where(eq(adminConfigTable.key, key));
-  } else {
-    await db.insert(adminConfigTable).values({ key, value });
-  }
+async function setConfig(
+  executor: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
+  key: string, value: string, updatedBy: number,
+): Promise<void> {
+  await executor.insert(adminConfigTable)
+    .values({ key, value, updatedBy, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: adminConfigTable.key,
+      set: { value, updatedBy, updatedAt: new Date() },
+    });
 }
 
-// GET payment config (public - shown to players in deposit form)
-router.get("/payment-config", async (req, res): Promise<void> => {
-  const [upiId, qrCodeUrl, upiName] = await Promise.all([
-    getConfig("upi_id"),
-    getConfig("qr_code_url"),
-    getConfig("upi_name"),
-  ]);
+/**
+ * Public payment config. When unconfigured this returns nulls and
+ * configured=false — never a hardcoded fallback UPI/contact. The frontend
+ * must disable deposits unless configured && realMoneyEnabled.
+ */
+router.get("/payment-config", async (_req, res) => {
+  const [upiId, qrCodeUrl, upiName, supportInstagram, supportWhatsapp, organizerName] =
+    await Promise.all([
+      getConfig("upi_id"), getConfig("qr_code_url"), getConfig("upi_name"),
+      getConfig("support_instagram"), getConfig("support_whatsapp"),
+      getConfig("organizer_name"),
+    ]);
+  const configured = Boolean(upiId && upiName);
   res.json({
-    upiId: upiId ?? "ffarena@upi",
-    upiName: upiName ?? "FF Arena Official",
+    upiId: upiId ?? null,
+    upiName: upiName ?? null,
     qrCodeUrl: qrCodeUrl ?? null,
+    configured,
+    realMoneyEnabled: config.realMoneyEnabled,
+    depositsEnabled: config.realMoneyEnabled && configured,
+    withdrawalsEnabled: config.realMoneyEnabled,
+    minDeposit: config.minDeposit,
+    maxDeposit: config.maxDeposit,
+    minWithdrawal: config.minWithdrawal,
+    maxWithdrawal: config.maxWithdrawal,
+    supportInstagram: supportInstagram ?? null,
+    supportWhatsapp: supportWhatsapp ?? null,
+    organizerName: organizerName ?? null,
+    organizerVerified: Boolean(organizerName),
   });
 });
 
-// GET support config (public — no auth required — used by the support page)
-router.get("/support-config", async (req, res): Promise<void> => {
+router.get("/support-config", async (_req, res) => {
   const [instagram, whatsapp] = await Promise.all([
-    getConfig("support_instagram"),
-    getConfig("support_whatsapp"),
+    getConfig("support_instagram"), getConfig("support_whatsapp"),
   ]);
   res.json({
-    instagram: instagram ?? "Sufi33k",
-    whatsapp: whatsapp ?? "917777915823",
+    instagram: instagram ?? null,
+    whatsapp: whatsapp ?? null,
+    configured: Boolean(instagram || whatsapp),
   });
 });
 
-// GET admin config (full config for admin panel)
-router.get("/admin/config", requireAdmin, async (req, res): Promise<void> => {
-  const [upiId, qrCodeUrl, upiName, whatsappApiKey, supportInstagram, supportWhatsapp] = await Promise.all([
-    getConfig("upi_id"),
-    getConfig("qr_code_url"),
-    getConfig("upi_name"),
-    getConfig("whatsapp_api_key"),
-    getConfig("support_instagram"),
-    getConfig("support_whatsapp"),
-  ]);
+router.get("/admin/config", requireAdmin, async (_req, res) => {
+  const keys = ["upi_id", "qr_code_url", "upi_name", "whatsapp_api_key",
+    "whatsapp_notify_phone", "support_instagram", "support_whatsapp", "organizer_name"];
+  const rows = await db.select().from(adminConfigTable)
+    .where(sql`${adminConfigTable.key} IN (${sql.join(keys.map((k) => sql`${k}`), sql`, `)})`);
+  const map = new Map(rows.map((r) => [r.key, r.value]));
   res.json({
-    upiId: upiId ?? "ffarena@upi",
-    upiName: upiName ?? "FF Arena Official",
-    qrCodeUrl: qrCodeUrl ?? null,
-    whatsappApiKey: whatsappApiKey ? "••••••••" : null,
-    whatsappConfigured: !!whatsappApiKey,
-    supportInstagram: supportInstagram ?? "Sufi33k",
-    supportWhatsapp: supportWhatsapp ?? "917777915823",
+    upiId: map.get("upi_id") ?? null,
+    upiName: map.get("upi_name") ?? null,
+    qrCodeUrl: map.get("qr_code_url") ?? null,
+    // Secrets are write-only: masked on read, never returned.
+    whatsappApiKey: map.get("whatsapp_api_key") ? "••••••••" : null,
+    whatsappConfigured: Boolean(map.get("whatsapp_api_key") || config.whatsappApiKey),
+    whatsappNotifyPhone: map.get("whatsapp_notify_phone") ?? null,
+    supportInstagram: map.get("support_instagram") ?? null,
+    supportWhatsapp: map.get("support_whatsapp") ?? null,
+    organizerName: map.get("organizer_name") ?? null,
+    realMoneyEnabled: config.realMoneyEnabled,
   });
 });
 
-// PUT admin config (update UPI ID, name, WhatsApp API key, support contacts)
-router.put("/admin/config", requireAdmin, async (req, res): Promise<void> => {
-  const { upiId, upiName, whatsappApiKey, supportInstagram, supportWhatsapp } = req.body;
-  if (upiId !== undefined) await setConfig("upi_id", upiId.trim());
-  if (upiName !== undefined) await setConfig("upi_name", upiName.trim());
-  if (whatsappApiKey !== undefined && whatsappApiKey.trim()) {
-    await setConfig("whatsapp_api_key", whatsappApiKey.trim());
-  }
-  // Validate and save support contact details
-  if (supportInstagram !== undefined) {
-    const ig = supportInstagram.trim().replace(/^@/, "");
-    if (ig && !/^[a-zA-Z0-9._]{1,30}$/.test(ig)) {
-      res.status(400).json({ error: "Invalid Instagram username. Use only letters, numbers, dots, and underscores (max 30 chars)." });
-      return;
-    }
-    if (ig) await setConfig("support_instagram", ig);
-  }
-  if (supportWhatsapp !== undefined) {
-    const wa = supportWhatsapp.trim().replace(/\D/g, "");
-    if (wa && !/^\d{10,15}$/.test(wa)) {
-      res.status(400).json({ error: "Invalid WhatsApp number. Include country code, digits only (10–15 digits, e.g. 917777915823)." });
-      return;
-    }
-    if (wa) await setConfig("support_whatsapp", wa);
-  }
-  res.json({ message: "Config updated" });
-});
+const configUpdateSchema = z.object({
+  upiId: upiIdSchema.optional(),
+  upiName: z.string().trim().min(2).max(80).optional(),
+  whatsappApiKey: z.string().trim().min(4).max(200).optional(),
+  whatsappNotifyPhone: z.string().trim().transform((v) => v.replace(/\D/g, ""))
+    .pipe(z.string().regex(/^\d{10,15}$/, "Invalid phone number")).optional(),
+  supportInstagram: z.string().trim().transform((v) => v.replace(/^@/, ""))
+    .pipe(z.string().regex(/^[A-Za-z0-9._]{1,30}$/, "Invalid Instagram username")).optional(),
+  supportWhatsapp: z.string().trim().transform((v) => v.replace(/\D/g, ""))
+    .pipe(z.string().regex(/^\d{10,15}$/, "Invalid WhatsApp number")).optional(),
+  organizerName: z.string().trim().min(2).max(80).optional(),
+}).strict();
 
-// POST upload QR code image
-router.post("/admin/config/qr-code", requireAdmin, upload.single("qrCode"), async (req, res): Promise<void> => {
-  if (!req.file) {
-    res.status(400).json({ error: "No image file uploaded. Supported: JPEG, PNG, WebP" });
+router.put("/admin/config", requireAdmin, async (req, res) => {
+  const body = parseBody(configUpdateSchema, req.body);
+  const mapping: Record<string, string | undefined> = {
+    upi_id: body.upiId, upi_name: body.upiName,
+    whatsapp_api_key: body.whatsappApiKey,
+    whatsapp_notify_phone: body.whatsappNotifyPhone,
+    support_instagram: body.supportInstagram,
+    support_whatsapp: body.supportWhatsapp,
+    organizer_name: body.organizerName,
+  };
+  const changed = Object.entries(mapping).filter(([, v]) => v !== undefined);
+  if (changed.length === 0) {
+    res.json({ message: "Nothing to update" });
     return;
   }
-
-  // Build the public URL for this file — served via /api/uploads/ on the API server
-  const fileName = req.file.filename;
-  const publicUrl = `/api/uploads/${fileName}`;
-
-  // Clean up old QR code file if it exists
-  const oldUrl = await getConfig("qr_code_url");
-  if (oldUrl) {
-    const oldFile = path.join(uploadsDir, path.basename(oldUrl));
-    if (fs.existsSync(oldFile)) {
-      try { fs.unlinkSync(oldFile); } catch {}
+  await db.transaction(async (tx) => {
+    for (const [key, value] of changed) {
+      await setConfig(tx, key, value!, req.user!.id);
     }
-  }
+    await logAudit(tx, req, {
+      action: "admin.config_update", entityType: "admin_config",
+      // Key names only — values (payment destination, API key) stay out of logs.
+      after: { keys: changed.map(([k]) => k) },
+    });
+  });
+  res.json({ message: "Config updated", updatedKeys: changed.map(([k]) => k) });
+});
 
-  await setConfig("qr_code_url", publicUrl);
+router.post("/admin/config/qr-code", requireAdmin, upload.single("qrCode"), async (req, res) => {
+  const publicUrl = savePublicImage(req.file, "qr-code");
+  const oldUrl = await getConfig("qr_code_url");
+  await db.transaction(async (tx) => {
+    await setConfig(tx, "qr_code_url", publicUrl, req.user!.id);
+    await logAudit(tx, req, { action: "admin.qr_upload", entityType: "admin_config", entityId: "qr_code_url" });
+  });
+  if (oldUrl && oldUrl !== publicUrl) deletePublicImageByUrl(oldUrl);
   res.json({ qrCodeUrl: publicUrl, message: "QR code updated successfully" });
 });
 
-// POST upload any image (tournament banners, etc.)
-router.post("/admin/upload/image", requireAdmin, upload.single("image"), async (req, res): Promise<void> => {
-  if (!req.file) {
-    res.status(400).json({ error: "No image file uploaded. Supported: JPEG, PNG, WebP" });
-    return;
-  }
-  const publicUrl = `/api/uploads/${req.file.filename}`;
+router.post("/admin/upload/image", requireAdmin, upload.single("image"), async (req, res) => {
+  const publicUrl = savePublicImage(req.file, "image");
   res.json({ url: publicUrl, message: "Image uploaded successfully" });
 });
 

@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# FREARENA API image: pnpm frozen install -> esbuild bundle -> non-root runtime.
+FROM node:24-alpine AS build
+RUN corepack enable
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY artifacts ./artifacts
+COPY lib ./lib
+COPY scripts ./scripts
+COPY attached_assets ./attached_assets
+COPY tsconfig.json tsconfig.base.json ./
+RUN pnpm install --frozen-lockfile \
+ && pnpm --filter @workspace/api-server run build
+
+FROM node:24-alpine AS runtime
+ENV NODE_ENV=production PORT=8080
+WORKDIR /app
+# Bundle plus workspace node_modules (esbuild externals such as nodemailer
+# resolve from here). Runs as the unprivileged node user.
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/artifacts/api-server/dist ./artifacts/api-server/dist
+COPY --from=build --chown=node:node /app/artifacts/api-server/package.json ./artifacts/api-server/package.json
+RUN mkdir -p /app/public/uploads /app/private-uploads && chown -R node:node /app/public /app/private-uploads
+USER node
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8080/api/healthz || exit 1
+# Working directory matters: uploads resolve from process.cwd()/public/uploads
+WORKDIR /app
+CMD ["node", "--enable-source-maps", "artifacts/api-server/dist/index.mjs"]

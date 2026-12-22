@@ -1,8 +1,15 @@
 openapi: 3.1.0
 info:
   title: Api
-  version: 0.1.0
-  description: Free Fire Tournament Platform API
+  version: 0.2.0
+  description: >
+    FREARENA API. Cookie-session auth (SameSite=Lax, Origin-checked CSRF
+    defence; optional X-CSRF-Token double-submit). Mutating money/registration
+    endpoints accept an Idempotency-Key header. Errors are
+    { error, code, requestId }. Room credentials are only returned to
+    confirmed (and, when required, checked-in) registrants inside the reveal
+    window, or to admins. Real-money endpoints return 403
+    REAL_MONEY_DISABLED unless REAL_MONEY_ENABLED=true on the server.
 servers:
   - url: /api
     description: Base API path
@@ -25,6 +32,10 @@ tags:
     description: Player reports
   - name: admin
     description: Admin operations
+  - name: wallet
+    description: Wallet ledger, deposits, withdrawals
+  - name: support
+    description: Support tickets and looking-for-team
 paths:
   /healthz:
     get:
@@ -127,6 +138,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+    patch:
+      operationId: patchAuthMe
+      tags: [auth]
+      summary: PATCH /auth/me
+      security: [{ cookieSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "401": { description: Authentication required }
+        "403": { description: Forbidden }
+        "404": { description: Not found }
+    delete:
+      operationId: deleteAuthMe
+      tags: [auth]
+      summary: DELETE /auth/me
+      security: [{ cookieSession: [] }]
+      responses:
+        "200": { description: Success }
+        "401": { description: Authentication required }
+        "403": { description: Forbidden }
+        "404": { description: Not found }
+
   /tournaments:
     get:
       operationId: getTournaments
@@ -137,7 +174,39 @@ paths:
           in: query
           schema:
             type: string
-            enum: [upcoming, ongoing, completed]
+            enum: [draft, upcoming, ongoing, completed, cancelled, all]
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: gameMode
+          in: query
+          schema:
+            type: string
+            enum: [solo, duo, squad]
+        - name: mapName
+          in: query
+          schema:
+            type: string
+        - name: fee
+          in: query
+          schema:
+            type: string
+            enum: [free, paid]
+        - name: availability
+          in: query
+          schema:
+            type: string
+            enum: [open, full]
+        - name: organizerId
+          in: query
+          schema:
+            type: integer
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [starting-soon, starting-late, prize-high, prize-low, fee-low, fee-high, slots-open]
         - name: page
           in: query
           schema:
@@ -148,7 +217,7 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 50
+            maximum: 100
       responses:
         "200":
           description: List of tournaments
@@ -227,6 +296,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Tournament"
+
+    delete:
+      operationId: deleteTournamentById
+      tags: [auth]
+      summary: DELETE /tournaments/{id}
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "401": { description: Authentication required }
+        "403": { description: Forbidden }
+        "404": { description: Not found }
 
   /tournaments/{id}/room:
     post:
@@ -531,7 +616,1532 @@ paths:
                 items:
                   $ref: "#/components/schemas/Registration"
 
+  /readyz:
+    get:
+      operationId: readinessCheck
+      tags: [health]
+      summary: Readiness (DB + migrations)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessStatus"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/verify-otp:
+    post:
+      operationId: verifyOtp
+      tags: [auth]
+      summary: Verify email OTP and start session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OtpRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/resend-otp:
+    post:
+      operationId: resendOtp
+      tags: [auth]
+      summary: Resend verification OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/forgot-password:
+    post:
+      operationId: forgotPassword
+      tags: [auth]
+      summary: Request password-reset OTP (generic response)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/reset-password:
+    post:
+      operationId: resetPassword
+      tags: [auth]
+      summary: Reset password with OTP; revokes all sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/change-password:
+    post:
+      operationId: changePassword
+      tags: [auth]
+      summary: Change password (authenticated)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/logout-all:
+    post:
+      operationId: logoutAll
+      tags: [auth]
+      summary: Revoke all sessions
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/csrf-token:
+    get:
+      operationId: getCsrfToken
+      tags: [auth]
+      summary: Issue double-submit CSRF token
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CsrfTokenResult"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/profile:
+    patch:
+      operationId: updateProfile
+      tags: [auth]
+      summary: Update own profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/me/export:
+    get:
+      operationId: exportMyData
+      tags: [auth]
+      summary: Export own account data
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataExport"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /tournaments/{id}/cancel-registration:
+    post:
+      operationId: cancelRegistration
+      tags: [registrations]
+      summary: Cancel own registration (refund policy + waitlist promotion)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelRegistrationResult"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /tournaments/{id}/check-in:
+    post:
+      operationId: checkIn
+      tags: [registrations]
+      summary: Check in for a confirmed registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckInResult"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /tournaments/{id}/waitlist:
+    post:
+      operationId: joinWaitlist
+      tags: [registrations]
+      summary: Join waitlist (or register if a slot is open)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TournamentRegistrationRequest"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitlistResult"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /tournaments/{id}/players/{regId}/kick:
+    post:
+      operationId: kickPlayer
+      tags: [admin]
+      summary: Kick/disqualify a registrant with full refund (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: regId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /tournaments/{id}/leaderboard/verify:
+    post:
+      operationId: verifyResults
+      tags: [leaderboard]
+      summary: Mark results verified (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /tournaments/{id}/leaderboard/dispute:
+    post:
+      operationId: disputeResult
+      tags: [leaderboard]
+      summary: Dispute own result; opens support ticket
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DisputeRequest"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /leaderboard/stats:
+    get:
+      operationId: getLeaderboardStats
+      tags: [leaderboard]
+      summary: Platform stats (real counts)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LeaderboardStats"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /players:
+    get:
+      operationId: searchPlayers
+      tags: [players]
+      summary: Search public players
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlayerSearchResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /organizers/{id}:
+    get:
+      operationId: getOrganizer
+      tags: [players]
+      summary: Organizer reliability / prize-trust summary
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizerSummary"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /my-matches:
+    get:
+      operationId: getMyMatches
+      tags: [registrations]
+      summary: Own registrations with room reveal policy
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyMatchesResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /wallet:
+    get:
+      operationId: getWallet
+      tags: [wallet]
+      summary: Wallet balance and ledger transactions
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /wallet/deposit:
+    post:
+      operationId: createDeposit
+      tags: [wallet]
+      summary: Manual deposit claim (pending admin approval; gated by REAL_MONEY_ENABLED)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DepositRequest"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletActionResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /wallet/withdraw:
+    post:
+      operationId: createWithdrawal
+      tags: [wallet]
+      summary: Withdrawal request (gated by REAL_MONEY_ENABLED)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WithdrawRequest"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletActionResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /payment-config:
+    get:
+      operationId: getPaymentConfig
+      tags: [wallet]
+      summary: Public payment config (nulls when unconfigured, never hardcoded)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentConfig"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /support-config:
+    get:
+      operationId: getSupportConfig
+      tags: [support]
+      summary: Public support contacts (nulls when unconfigured)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportConfig"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /notifications/{id}/read:
+    post:
+      operationId: markNotificationRead
+      tags: [notifications]
+      summary: Mark one notification read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /notifications/read-all:
+    post:
+      operationId: markAllNotificationsRead
+      tags: [notifications]
+      summary: Mark all notifications read
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /reports/mine:
+    get:
+      operationId: getMyReports
+      tags: [reports]
+      summary: Own reports with status
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportListResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /reports/{id}:
+    patch:
+      operationId: reviewReport
+      tags: [reports]
+      summary: Review report (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewReportRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /support/tickets:
+    post:
+      operationId: createSupportTicket
+      tags: [support]
+      summary: Create support ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSupportTicketRequest"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicketResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    get:
+      operationId: listMySupportTickets
+      tags: [support]
+      summary: Own support tickets
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicketListResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /support/tickets/{id}:
+    get:
+      operationId: getSupportTicket
+      tags: [support]
+      summary: Ticket with messages
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicketDetail"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /support/tickets/{id}/messages:
+    post:
+      operationId: replySupportTicket
+      tags: [support]
+      summary: Reply to ticket
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportMessageRequest"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /looking-for-team:
+    get:
+      operationId: listLookingForTeam
+      tags: [support]
+      summary: Open looking-for-team posts
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LookingForTeamListResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    post:
+      operationId: createLookingForTeam
+      tags: [support]
+      summary: Create looking-for-team post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLookingForTeamRequest"
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LookingForTeamPost"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /looking-for-team/{id}:
+    delete:
+      operationId: closeLookingForTeam
+      tags: [support]
+      summary: Close own looking-for-team post
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/users:
+    get:
+      operationId: listAdminUsers
+      tags: [admin]
+      summary: List users (admin, paginated, X-Total-Count header)
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/users/{id}/ban:
+    post:
+      operationId: banUser
+      tags: [admin]
+      summary: Ban/unban user with reason (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BanUserRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/users/{id}:
+    delete:
+      operationId: deleteUser
+      tags: [admin]
+      summary: Soft-delete + anonymize user (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/users/{id}/wallet:
+    post:
+      operationId: adjustWallet
+      tags: [admin]
+      summary: Manual wallet credit/debit with reason (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletAdjustRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletActionResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/financial:
+    get:
+      operationId: getAdminFinancial
+      tags: [admin]
+      summary: Financial totals and pending queues (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminFinancial"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/financial/{id}/approve:
+    post:
+      operationId: approveFinancial
+      tags: [admin]
+      summary: Approve/reject deposit or withdrawal exactly once (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinancialDecisionRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletActionResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/config:
+    get:
+      operationId: getAdminConfig
+      tags: [admin]
+      summary: Admin config, secrets masked (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminConfig"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    put:
+      operationId: updateAdminConfig
+      tags: [admin]
+      summary: Update payment/support config (admin, audited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAdminConfigRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/audit-logs:
+    get:
+      operationId: listAuditLogs
+      tags: [admin]
+      summary: Audit log (admin)
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogListResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/support/tickets:
+    get:
+      operationId: listAdminSupportTickets
+      tags: [admin]
+      summary: Support queue (admin)
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicketListResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin/support/tickets/{id}:
+    patch:
+      operationId: updateAdminSupportTicket
+      tags: [admin]
+      summary: Update ticket status/assignment (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSupportTicketRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicketResponse"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  # Phase 2 contract completion: operations implemented by Express routes.
+  /admin/leaderboard/{userId}:
+    delete:
+      operationId: deleteAdminLeaderboardUserid
+      tags: [admin]
+      summary: DELETE /admin/leaderboard/{userId}
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+    put:
+      operationId: putAdminLeaderboardUserid
+      tags: [admin]
+      summary: PUT /admin/leaderboard/{userId}
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /registrations/{id}:
+    delete:
+      operationId: deleteRegistrationsId
+      tags: [admin]
+      summary: DELETE /registrations/{id}
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /teams/{id}/members/{memberId}:
+    delete:
+      operationId: deleteTeamsIdMembersMemberid
+      tags: [admin]
+      summary: DELETE /teams/{id}/members/{memberId}
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: memberId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /admin/leaderboard:
+    get:
+      operationId: getAdminLeaderboard
+      tags: [admin]
+      summary: GET /admin/leaderboard
+      security: [{ cookieSession: [] }]
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /admin/tournaments/{id}/players:
+    get:
+      operationId: getAdminTournamentsIdPlayers
+      tags: [admin]
+      summary: GET /admin/tournaments/{id}/players
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /cron/tournament-status:
+    get:
+      operationId: getCronTournamentStatus
+      tags: [admin]
+      summary: GET /cron/tournament-status
+      security: [{ cookieSession: [] }]
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /registrations/{id}/proof:
+    get:
+      operationId: getRegistrationsIdProof
+      tags: [admin]
+      summary: GET /registrations/{id}/proof
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+    post:
+      operationId: postRegistrationsIdProof
+      tags: [admin]
+      summary: POST /registrations/{id}/proof
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /teams/mine:
+    get:
+      operationId: getTeamsMine
+      tags: [admin]
+      summary: GET /teams/mine
+      security: [{ cookieSession: [] }]
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /tournaments/{id}/players:
+    get:
+      operationId: getTournamentsIdPlayers
+      tags: [admin]
+      summary: GET /tournaments/{id}/players
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /wallet/transactions/{id}/proof:
+    get:
+      operationId: getWalletTransactionsIdProof
+      tags: [admin]
+      summary: GET /wallet/transactions/{id}/proof
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /admin/config/qr-code:
+    post:
+      operationId: postAdminConfigQrCode
+      tags: [admin]
+      summary: POST /admin/config/qr-code
+      security: [{ cookieSession: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /admin/upload/image:
+    post:
+      operationId: postAdminUploadImage
+      tags: [admin]
+      summary: POST /admin/upload/image
+      security: [{ cookieSession: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /teams:
+    post:
+      operationId: postTeams
+      tags: [admin]
+      summary: POST /teams
+      security: [{ cookieSession: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /teams/invites/accept:
+    post:
+      operationId: postTeamsInvitesAccept
+      tags: [admin]
+      summary: POST /teams/invites/accept
+      security: [{ cookieSession: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /teams/{id}/invites:
+    post:
+      operationId: postTeamsIdInvites
+      tags: [admin]
+      summary: POST /teams/{id}/invites
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+  /wallet/transactions/{id}/cancel:
+    post:
+      operationId: postWalletTransactionsIdCancel
+      tags: [admin]
+      summary: POST /wallet/transactions/{id}/cancel
+      security: [{ cookieSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { description: Success }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "401": { description: Authentication required, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "403": { description: Forbidden or real-money gate, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+
 components:
+  securitySchemes:
+    cookieSession:
+      type: apiKey
+      in: cookie
+      name: connect.sid
+    cronBearer:
+      type: http
+      scheme: bearer
   schemas:
     HealthStatus:
       type: object
@@ -545,7 +2155,11 @@ components:
       properties:
         error:
           type: string
+        code:
+          type: string
         message:
+          type: string
+        requestId:
           type: string
       required: [error]
 
@@ -568,7 +2182,8 @@ components:
           format: email
         password:
           type: string
-          minLength: 6
+          minLength: 8
+          maxLength: 128
         freeFireUid:
           type: string
         inGameName:
@@ -594,6 +2209,10 @@ components:
           $ref: "#/components/schemas/User"
         message:
           type: string
+        requiresVerification:
+          type: boolean
+        email:
+          type: string
       required: [user]
 
     User:
@@ -613,6 +2232,15 @@ components:
           type: string
         isAdmin:
           type: boolean
+        isBanned:
+          type: boolean
+        isVerified:
+          type: boolean
+        role:
+          type: string
+          enum: [player, organizer, admin, moderator, support, finance]
+        walletBalance:
+          type: integer
         totalEarnings:
           type: integer
         globalRank:
@@ -622,7 +2250,7 @@ components:
         createdAt:
           type: string
           format: date-time
-      required: [id, username, email, freeFireUid, inGameName, whatsappNumber, isAdmin, totalEarnings, globalRank, matchesPlayed, createdAt]
+      required: [id, username, email, freeFireUid, inGameName, whatsappNumber, isAdmin, isBanned, isVerified, walletBalance, totalEarnings, globalRank, matchesPlayed, createdAt]
 
     Tournament:
       type: object
@@ -648,7 +2276,7 @@ components:
           type: integer
         status:
           type: string
-          enum: [upcoming, ongoing, completed]
+          enum: [draft, upcoming, ongoing, completed, cancelled]
         roomId:
           type: string
           nullable: true
@@ -663,7 +2291,32 @@ components:
         bannerUrl:
           type: string
           nullable: true
+        rules:
+          type: string
+          nullable: true
+        registrationDeadline:
+          type: string
+          format: date-time
+          nullable: true
+        slotsOpen:
+          type: integer
+        organizerId:
+          type: integer
+          nullable: true
+        requiresCheckIn:
+          type: boolean
+        roomAvailable:
+          type: boolean
+        roomOpensAt:
+          type: string
+          format: date-time
+        roomClosesAt:
+          type: string
+          format: date-time
         createdAt:
+          type: string
+          format: date-time
+        updatedAt:
           type: string
           format: date-time
       required: [id, title, prizePool, entryFee, perKillPrize, startDateTime, maxSlots, filledSlots, status, mapName, gameMode, createdAt]
@@ -675,9 +2328,25 @@ components:
           properties:
             isRegistered:
               type: boolean
+            isWaitlisted:
+              type: boolean
             registrationStatus:
               type: string
               nullable: true
+            registrationState:
+              type: string
+              nullable: true
+              enum: [confirmed, waitlisted, cancelled, rejected, kicked, null]
+            checkedInAt:
+              type: string
+              format: date-time
+              nullable: true
+            waitlistCount:
+              type: integer
+            realMoneyEnabled:
+              type: boolean
+            organizer:
+              $ref: "#/components/schemas/OrganizerSummary"
           required: [isRegistered]
 
     TournamentListResponse:
@@ -724,7 +2393,17 @@ components:
           enum: [solo, duo, squad]
         bannerUrl:
           type: string
-      required: [title, prizePool, entryFee, startDateTime, maxSlots, mapName, gameMode]
+        rules:
+          type: string
+        registrationDeadline:
+          type: string
+          format: date-time
+        requiresCheckIn:
+          type: boolean
+        status:
+          type: string
+          enum: [draft, upcoming]
+      required: [title, startDateTime, maxSlots]
 
     UpdateTournamentRequest:
       type: object
@@ -746,7 +2425,7 @@ components:
           type: integer
         status:
           type: string
-          enum: [upcoming, ongoing, completed]
+          enum: [draft, upcoming, ongoing, completed, cancelled]
         mapName:
           type: string
         gameMode:
@@ -769,6 +2448,10 @@ components:
     TournamentRegistrationRequest:
       type: object
       properties:
+        teamName:
+          type: string
+        waitlist:
+          type: boolean
         paymentScreenshotUrl:
           type: string
           nullable: true
@@ -800,7 +2483,37 @@ components:
           type: integer
         paymentStatus:
           type: string
-          enum: [pending, verified, rejected, free]
+          enum: [pending, verified, rejected, free, refunded]
+        registrationStatus:
+          type: string
+          enum: [confirmed, waitlisted, cancelled, rejected, kicked]
+        amountPaid:
+          type: integer
+        refundedAmount:
+          type: integer
+        waitlistPosition:
+          type: integer
+          nullable: true
+        checkedInAt:
+          type: string
+          format: date-time
+          nullable: true
+        teamName:
+          type: string
+          nullable: true
+        teamMembers:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              uid:
+                type: string
+              name:
+                type: string
+              self:
+                type: boolean
+            required: [uid, name]
         paymentScreenshotUrl:
           type: string
           nullable: true
@@ -845,8 +2558,29 @@ components:
           type: integer
         prize:
           type: integer
+        placementPoints:
+          type: integer
+        killPoints:
+          type: integer
+        verificationStatus:
+          type: string
+          enum: [unverified, verified, disputed]
+        evidenceUrl:
+          type: string
+          nullable: true
+        pointsBreakdown:
+          type: object
+          properties:
+            placementPoints:
+              type: integer
+            killPoints:
+              type: integer
+            totalPoints:
+              type: integer
+            formula:
+              type: string
         user:
-          $ref: "#/components/schemas/User"
+          $ref: "#/components/schemas/PublicUser"
       required: [id, tournamentId, userId, rank, kills, placement, totalPoints, prize, user]
 
     UpdateLeaderboardRequest:
@@ -866,13 +2600,19 @@ components:
               prize:
                 type: integer
             required: [userId, kills, placement]
+        verificationStatus:
+          type: string
+          enum: [unverified, verified]
+        evidenceUrl:
+          type: string
+          nullable: true
       required: [entries]
 
     PlayerProfile:
       type: object
       properties:
         user:
-          $ref: "#/components/schemas/User"
+          $ref: "#/components/schemas/PublicUser"
         matchesPlayed:
           type: integer
         totalKills:
@@ -910,7 +2650,7 @@ components:
         rank:
           type: integer
         user:
-          $ref: "#/components/schemas/User"
+          $ref: "#/components/schemas/PublicUser"
         totalPoints:
           type: integer
         totalKills:
@@ -928,13 +2668,24 @@ components:
           type: integer
         type:
           type: string
-          enum: [tournament_created, winner_announced, new_registration, room_posted, system]
         title:
           type: string
         message:
           type: string
         tournamentId:
           type: integer
+          nullable: true
+        userId:
+          type: integer
+          nullable: true
+        actionUrl:
+          type: string
+          nullable: true
+        isRead:
+          type: boolean
+        readAt:
+          type: string
+          format: date-time
           nullable: true
         createdAt:
           type: string
@@ -946,7 +2697,6 @@ components:
       properties:
         type:
           type: string
-          enum: [tournament_created, winner_announced, new_registration, room_posted, system]
         title:
           type: string
         message:
@@ -965,10 +2715,9 @@ components:
           type: integer
         reason:
           type: string
-          enum: [cheating, abuse, uid_mismatch, other]
         description:
           type: string
-      required: [reportedUserId, tournamentId, reason, description]
+      required: [reportedUserId, reason, description]
 
     Report:
       type: object
@@ -981,21 +2730,28 @@ components:
           type: integer
         tournamentId:
           type: integer
+          nullable: true
         reason:
           type: string
         description:
           type: string
         status:
           type: string
-          enum: [pending, reviewed, dismissed]
+          enum: [pending, under_review, resolved, dismissed]
+        resolution:
+          type: string
+          nullable: true
+        evidenceUrl:
+          type: string
+          nullable: true
         createdAt:
           type: string
           format: date-time
         reporter:
-          $ref: "#/components/schemas/User"
+          $ref: "#/components/schemas/PublicUser"
         reported:
-          $ref: "#/components/schemas/User"
-      required: [id, reporterUserId, reportedUserId, tournamentId, reason, description, status, createdAt, reporter, reported]
+          $ref: "#/components/schemas/PublicUser"
+      required: [id, reporterUserId, reportedUserId, reason, description, status, createdAt, reporter, reported]
 
     AdminStats:
       type: object
@@ -1014,8 +2770,770 @@ components:
           type: integer
         recentRegistrations:
           type: integer
+        pendingDeposits:
+          type: integer
+        pendingWithdrawals:
+          type: integer
+        realMoneyEnabled:
+          type: boolean
         upcomingTournaments:
           type: array
           items:
             $ref: "#/components/schemas/Tournament"
       required: [totalPlayers, totalTournaments, activeTournaments, totalPrizeDistributed, pendingPayments, pendingReports, recentRegistrations, upcomingTournaments]
+
+    PublicUser:
+      type: object
+      description: Public player shape. Never contains email, WhatsApp, wallet, or flags.
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        inGameName:
+          type: string
+        freeFireUid:
+          type: string
+          nullable: true
+        globalRank:
+          type: integer
+        matchesPlayed:
+          type: integer
+        totalEarnings:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, username, inGameName, globalRank, matchesPlayed, totalEarnings, createdAt]
+
+    ReadinessStatus:
+      type: object
+      properties:
+        status:
+          type: string
+        database:
+          type: string
+        migrationsApplied:
+          type: integer
+        realMoneyEnabled:
+          type: boolean
+      required: [status]
+
+    EmailRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required: [email]
+
+    OtpRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        otp:
+          type: string
+          pattern: "^\\d{6}$"
+        purpose:
+          type: string
+          enum: [register, verify, password_reset]
+      required: [email, otp]
+
+    ResetPasswordRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        otp:
+          type: string
+        token:
+          type: string
+          description: Alternative "email|otp" token shape
+        password:
+          type: string
+          minLength: 8
+        newPassword:
+          type: string
+          minLength: 8
+
+    ChangePasswordRequest:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+        newPassword:
+          type: string
+          minLength: 8
+      required: [currentPassword, newPassword]
+
+    CsrfTokenResult:
+      type: object
+      properties:
+        csrfToken:
+          type: string
+      required: [csrfToken]
+
+    UpdateProfileRequest:
+      type: object
+      properties:
+        username:
+          type: string
+        inGameName:
+          type: string
+        whatsappNumber:
+          type: string
+
+    DataExport:
+      type: object
+      properties:
+        exportedAt:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/User"
+        registrations:
+          type: array
+          items:
+            type: object
+        transactions:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletTransaction"
+      required: [exportedAt, user, registrations, transactions]
+
+    CancelRegistrationResult:
+      type: object
+      properties:
+        message:
+          type: string
+        refunded:
+          type: integer
+        promotedFromWaitlist:
+          type: integer
+        waitlisted:
+          type: boolean
+      required: [message, refunded]
+
+    CheckInResult:
+      type: object
+      properties:
+        message:
+          type: string
+        checkedInAt:
+          type: string
+          format: date-time
+      required: [message, checkedInAt]
+
+    WaitlistResult:
+      type: object
+      properties:
+        message:
+          type: string
+        position:
+          type: integer
+          nullable: true
+        waitlisted:
+          type: boolean
+        registration:
+          $ref: "#/components/schemas/Registration"
+      required: [message, waitlisted]
+
+    DisputeRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 5
+      required: [reason]
+
+    LeaderboardStats:
+      type: object
+      properties:
+        totalPlayers:
+          type: integer
+        totalTournaments:
+          type: integer
+        totalPrizeDistributed:
+          type: integer
+        topKiller:
+          type: object
+          nullable: true
+          properties:
+            userId:
+              type: integer
+            totalKills:
+              type: integer
+            user:
+              $ref: "#/components/schemas/PublicUser"
+      required: [totalPlayers, totalTournaments, totalPrizeDistributed, topKiller]
+
+    PlayerSearchResponse:
+      type: object
+      properties:
+        players:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicUser"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [players, total, page, limit]
+
+    OrganizerSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        inGameName:
+          type: string
+        verified:
+          type: boolean
+        trustScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        insufficientHistory:
+          type: boolean
+        breakdown:
+          type: object
+          properties:
+            tournamentsHosted:
+              type: integer
+            tournamentsCompleted:
+              type: integer
+            tournamentsCancelled:
+              type: integer
+            totalPrizePool:
+              type: integer
+            totalPrizePaid:
+              type: integer
+
+    MyMatchesResponse:
+      type: object
+      properties:
+        matches:
+          type: array
+          items:
+            type: object
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [matches]
+
+    WalletTransaction:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+        type:
+          type: string
+          enum: [deposit, withdrawal, entry_fee, refund, prize, admin_credit, admin_debit]
+        amount:
+          type: integer
+        status:
+          type: string
+          enum: [pending, completed, rejected, reversed]
+        description:
+          type: string
+        currency:
+          type: string
+        reference:
+          type: string
+          nullable: true
+        balanceAfter:
+          type: integer
+          nullable: true
+        relatedTournamentId:
+          type: integer
+          nullable: true
+        hasProof:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, userId, type, amount, status, description, createdAt]
+
+    WalletResponse:
+      type: object
+      properties:
+        walletBalance:
+          type: integer
+        realMoneyEnabled:
+          type: boolean
+        transactions:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletTransaction"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [walletBalance, transactions]
+
+    DepositRequest:
+      type: object
+      properties:
+        amount:
+          type: integer
+          minimum: 1
+        transactionRef:
+          type: string
+          description: UTR/reference, unique across the platform
+        paymentMethod:
+          type: string
+          enum: [upi, qr]
+      required: [amount, transactionRef]
+
+    WithdrawRequest:
+      type: object
+      properties:
+        amount:
+          type: integer
+          minimum: 100
+        upiId:
+          type: string
+      required: [amount, upiId]
+
+    WalletActionResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        walletBalance:
+          type: integer
+        newBalance:
+          type: integer
+        transaction:
+          $ref: "#/components/schemas/WalletTransaction"
+
+    PaymentConfig:
+      type: object
+      properties:
+        upiId:
+          type: string
+          nullable: true
+        upiName:
+          type: string
+          nullable: true
+        qrCodeUrl:
+          type: string
+          nullable: true
+        configured:
+          type: boolean
+        realMoneyEnabled:
+          type: boolean
+        depositsEnabled:
+          type: boolean
+        withdrawalsEnabled:
+          type: boolean
+        minDeposit:
+          type: integer
+        maxDeposit:
+          type: integer
+        minWithdrawal:
+          type: integer
+        maxWithdrawal:
+          type: integer
+        supportInstagram:
+          type: string
+          nullable: true
+        supportWhatsapp:
+          type: string
+          nullable: true
+        organizerName:
+          type: string
+          nullable: true
+        organizerVerified:
+          type: boolean
+      required: [upiId, upiName, qrCodeUrl, configured, realMoneyEnabled, depositsEnabled, withdrawalsEnabled]
+
+    SupportConfig:
+      type: object
+      properties:
+        instagram:
+          type: string
+          nullable: true
+        whatsapp:
+          type: string
+          nullable: true
+        configured:
+          type: boolean
+      required: [instagram, whatsapp, configured]
+
+    ReportListResponse:
+      type: object
+      properties:
+        reports:
+          type: array
+          items:
+            $ref: "#/components/schemas/Report"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [reports]
+
+    ReviewReportRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [under_review, resolved, dismissed]
+        resolution:
+          type: string
+      required: [status]
+
+    CreateSupportTicketRequest:
+      type: object
+      properties:
+        subject:
+          type: string
+        category:
+          type: string
+          enum: [general, payment, tournament, account, report, dispute]
+        message:
+          type: string
+        tournamentId:
+          type: integer
+          nullable: true
+      required: [subject, message]
+
+    SupportTicket:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+        subject:
+          type: string
+        category:
+          type: string
+        status:
+          type: string
+          enum: [open, in_progress, waiting_user, resolved, closed]
+        tournamentId:
+          type: integer
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required: [id, userId, subject, category, status, createdAt, updatedAt]
+
+    SupportTicketResponse:
+      type: object
+      properties:
+        ticket:
+          $ref: "#/components/schemas/SupportTicket"
+        ticketId:
+          type: integer
+        message:
+          type: string
+
+    SupportTicketListResponse:
+      type: object
+      properties:
+        tickets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SupportTicket"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [tickets]
+
+    SupportTicketDetail:
+      type: object
+      properties:
+        ticket:
+          $ref: "#/components/schemas/SupportTicket"
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              ticketId:
+                type: integer
+              authorUserId:
+                type: integer
+              body:
+                type: string
+              fromAdmin:
+                type: boolean
+              createdAt:
+                type: string
+                format: date-time
+      required: [ticket, messages]
+
+    SupportMessageRequest:
+      type: object
+      properties:
+        message:
+          type: string
+      required: [message]
+
+    UpdateSupportTicketRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [open, in_progress, waiting_user, resolved, closed]
+        assignedTo:
+          type: integer
+          nullable: true
+
+    CreateLookingForTeamRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [duo, squad]
+        role:
+          type: string
+        rank:
+          type: string
+        availability:
+          type: string
+        message:
+          type: string
+        tournamentId:
+          type: integer
+          nullable: true
+        expiresInHours:
+          type: integer
+          minimum: 1
+          maximum: 336
+
+    LookingForTeamPost:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+        tournamentId:
+          type: integer
+          nullable: true
+        mode:
+          type: string
+          enum: [solo, duo, squad]
+        role:
+          type: string
+          nullable: true
+        rank:
+          type: string
+          nullable: true
+        availability:
+          type: string
+          nullable: true
+        message:
+          type: string
+        status:
+          type: string
+          enum: [open, closed]
+        username:
+          type: string
+          nullable: true
+        inGameName:
+          type: string
+          nullable: true
+        freeFireUid:
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, userId, mode, message, status, expiresAt, createdAt]
+
+    LookingForTeamListResponse:
+      type: object
+      properties:
+        posts:
+          type: array
+          items:
+            $ref: "#/components/schemas/LookingForTeamPost"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LookingForTeamPost"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [posts, total, page, limit]
+
+    BanUserRequest:
+      type: object
+      properties:
+        banned:
+          type: boolean
+        reason:
+          type: string
+        durationDays:
+          type: integer
+          minimum: 1
+
+    WalletAdjustRequest:
+      type: object
+      properties:
+        amount:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          enum: [credit, debit]
+        reason:
+          type: string
+          minLength: 3
+      required: [amount, type, reason]
+
+    AdminFinancial:
+      type: object
+      properties:
+        totalDeposits:
+          type: integer
+        depositCount:
+          type: integer
+        totalWithdrawals:
+          type: integer
+        withdrawalCount:
+          type: integer
+        totalEntryFees:
+          type: integer
+        totalRefunds:
+          type: integer
+        totalPrizes:
+          type: integer
+        realMoneyEnabled:
+          type: boolean
+        pendingWithdrawals:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletTransaction"
+        pendingDeposits:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletTransaction"
+      required: [totalDeposits, totalWithdrawals, pendingWithdrawals, pendingDeposits]
+
+    FinancialDecisionRequest:
+      type: object
+      properties:
+        action:
+          type: string
+          enum: [approve, reject]
+        reason:
+          type: string
+        payoutReference:
+          type: string
+      required: [action]
+
+    AdminConfig:
+      type: object
+      properties:
+        upiId:
+          type: string
+          nullable: true
+        upiName:
+          type: string
+          nullable: true
+        qrCodeUrl:
+          type: string
+          nullable: true
+        whatsappApiKey:
+          type: string
+          nullable: true
+          description: Always masked on read
+        whatsappConfigured:
+          type: boolean
+        supportInstagram:
+          type: string
+          nullable: true
+        supportWhatsapp:
+          type: string
+          nullable: true
+        organizerName:
+          type: string
+          nullable: true
+        realMoneyEnabled:
+          type: boolean
+
+    UpdateAdminConfigRequest:
+      type: object
+      properties:
+        upiId:
+          type: string
+        upiName:
+          type: string
+        whatsappApiKey:
+          type: string
+        whatsappNotifyPhone:
+          type: string
+        supportInstagram:
+          type: string
+        supportWhatsapp:
+          type: string
+        organizerName:
+          type: string
+
+    AuditLogListResponse:
+      type: object
+      properties:
+        logs:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              actorUserId:
+                type: integer
+                nullable: true
+              action:
+                type: string
+              entityType:
+                type: string
+              entityId:
+                type: string
+                nullable: true
+              reason:
+                type: string
+                nullable: true
+              createdAt:
+                type: string
+                format: date-time
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required: [logs, total, page, limit]

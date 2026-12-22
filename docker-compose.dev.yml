@@ -1,0 +1,10 @@
+# Dev override: expose PostgreSQL on localhost for host-based development.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
+# Then point DATABASE_URL at postgres://<user>:<password>@localhost:5432/<db>
+# using an isolated development database, never production data.
+
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"

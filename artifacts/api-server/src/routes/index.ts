@@ -11,6 +11,9 @@ import adminRouter from "./admin";
 import walletRouter from "./wallet";
 import myMatchesRouter from "./my-matches";
 import adminConfigRouter from "./admin-config";
+import supportRouter from "./support";
+import lookingForTeamRouter from "./looking-for-team";
+import teamsRouter from "./teams";
 
 const router: IRouter = Router();
 
@@ -26,5 +29,8 @@ router.use(adminRouter);
 router.use(walletRouter);
 router.use(myMatchesRouter);
 router.use(adminConfigRouter);
+router.use(supportRouter);
+router.use(lookingForTeamRouter);
+router.use(teamsRouter);
 
 export default router;

@@ -1,548 +1,537 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, useLocation } from "wouter";
-import { getDefaultBanner } from "@/lib/tournament-defaults";
-import { 
-  useGetTournament, getGetTournamentQueryKey, 
-  useRegisterForTournament, 
-  useGetTournamentLeaderboard, getGetTournamentLeaderboardQueryKey,
-  getGetMeQueryKey
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "wouter";
+import { format } from "date-fns";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useGetTournament, getGetTournamentQueryKey, useRegisterForTournament,
+  useGetTournamentLeaderboard, getGetTournamentLeaderboardQueryKey, getGetMeQueryKey,
+  getGetTournamentsQueryKey,
 } from "@workspace/api-client-react";
+import { getDefaultBanner } from "@/lib/tournament-defaults";
 import { useAuth } from "@/hooks/use-auth";
-import { format, differenceInSeconds } from "date-fns";
+import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useToast } from "@/hooks/use-toast";
-import { Swords, IndianRupee, Zap, Map, Users, Clock, Lock, Unlock, Medal, Target, ChevronLeft, Wallet, AlertTriangle, Crown, Skull } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { ConfirmDialog, DisabledReason, EmptyState, ErrorState, LoadingState, SuccessNote, type ConfirmRequest } from "@/components/query-state";
+import { TrustBadges, type TournamentCardData } from "@/components/tournament-card";
+import { cancelRegistration, checkIn, fetchPaymentConfig, isFeatureUnavailable, joinWaitlist, disputeResult } from "@/lib/api-extras";
+import {
+  depositAvailability, errorMessage, formatMoney, placementPoints, roomWindow,
+  shouldShowRoomCredentials, teamSizeForMode, validateTeamMembers,
+} from "@/lib/product";
+import { AlertTriangle, CalendarClock, CheckCircle2, ChevronLeft, Copy, Crown, Flag, Lock, Map as MapIcon, Swords, Unlock, Users, Wallet } from "lucide-react";
 
 type TeamMember = { uid: string; name: string };
+type Detail = TournamentCardData & {
+  description?: string | null; isRegistered: boolean; registrationStatus?: string | null;
+  roomId?: string | null; roomPassword?: string | null; createdAt?: string;
+  rules?: string | null; registrationDeadline?: string | null; checkInDeadline?: string | null;
+  checkedIn?: boolean | null; waitlisted?: boolean | null; waitlistPosition?: number | null;
+  scheduleConflict?: string | boolean | null; refundPolicy?: string | null;
+  prizePayoutStatus?: string | null; resultsVerified?: boolean | null; disputeDeadline?: string | null;
+};
 
 export default function TournamentDetail() {
   const { id } = useParams<{ id: string }>();
-  const tournamentId = parseInt(id || "0", 10);
-  const { user } = useAuth();
+  const tournamentId = Number.parseInt(id || "0", 10);
+  const validId = Number.isInteger(tournamentId) && tournamentId > 0;
+  const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const [, navigate] = useLocation();
+  const qc = useQueryClient();
 
-  const { data: tournament, isLoading } = useGetTournament(
-    tournamentId,
-    { query: { enabled: !!tournamentId, queryKey: getGetTournamentQueryKey(tournamentId), refetchInterval: 30_000 } }
-  );
-
-  const { data: leaderboard, isLoading: isLoadingLeaderboard } = useGetTournamentLeaderboard(
-    tournamentId,
-    { query: { enabled: !!tournamentId && tournament?.status === "completed", queryKey: getGetTournamentLeaderboardQueryKey(tournamentId) } }
-  );
-
-  const { mutate: register, isPending: isRegistering } = useRegisterForTournament();
-
-  const [isRegisterOpen, setIsRegisterOpen] = useState(false);
-  const [isInsufficientOpen, setIsInsufficientOpen] = useState(false);
-  const [insufficientData, setInsufficientData] = useState<{ required: number; balance: number } | null>(null);
-  const [timeLeft, setTimeLeft] = useState<{ d: number; h: number; m: number; s: number } | null>(null);
-
-  const storageKey = `reg_form_${tournamentId}`;
-  const dialogWasOpenRef = useRef(false);
-
-  // Load saved form state from sessionStorage
-  const loadSavedForm = useCallback(() => {
-    try {
-      const saved = sessionStorage.getItem(storageKey);
-      if (saved) return JSON.parse(saved) as { playerInfo: { uid: string; name: string }; teamMembers: TeamMember[] };
-    } catch {}
-    return null;
-  }, [storageKey]);
-
-  // Player's own playing UID/IGN (can differ from account UID)
-  const [playerInfo, setPlayerInfo] = useState<{ uid: string; name: string }>(() => {
-    const saved = loadSavedForm();
-    return saved?.playerInfo ?? { uid: "", name: "" };
+  const detail = useGetTournament(tournamentId, {
+    query: { enabled: validId, queryKey: getGetTournamentQueryKey(tournamentId), refetchInterval: 60_000 },
   });
+  const tournament = detail.data as Detail | undefined;
+  const results = useGetTournamentLeaderboard(tournamentId, {
+    query: { enabled: validId && tournament?.status === "completed", queryKey: getGetTournamentLeaderboardQueryKey(tournamentId) },
+  });
+  const paymentConfig = useQuery({ queryKey: ["payment-config"], queryFn: fetchPaymentConfig, staleTime: 60_000, retry: false });
+  const register = useRegisterForTournament();
 
-  // Dynamic team members for duo/squad (teammates only, not self)
-  const getDefaultMembers = (mode: string): TeamMember[] => {
-    if (mode === "duo") return [{ uid: "", name: "" }];
-    if (mode === "squad") return [{ uid: "", name: "" }, { uid: "", name: "" }, { uid: "", name: "" }];
-    return [];
-  };
-  // Start empty — the useEffect below populates once the tournament mode is known
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [waitlistMode, setWaitlistMode] = useState(false);
+  const [insufficient, setInsufficient] = useState<{ required: number; balance: number } | null>(null);
+  const [playerInfo, setPlayerInfo] = useState<TeamMember>({ uid: "", name: "" });
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [acceptedRules, setAcceptedRules] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportText, setReportText] = useState("");
+  const [now, setNow] = useState(() => new Date());
 
-  // Initialise team slots when tournament mode is known.
-  // If sessionStorage has the right number of members for this mode, restore them.
-  // Otherwise (first visit, or stale/wrong count), start fresh with empty defaults.
   useEffect(() => {
-    if (!tournament?.gameMode) return;
-    const defaults = getDefaultMembers(tournament.gameMode);
-    const saved = loadSavedForm();
-    if (saved?.teamMembers && saved.teamMembers.length === defaults.length) {
-      setTeamMembers(saved.teamMembers);
-    } else {
-      setTeamMembers(defaults);
-    }
-  }, [tournament?.gameMode]);
-
-  // Persist form data to sessionStorage whenever it changes
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(storageKey, JSON.stringify({ playerInfo, teamMembers }));
-    } catch {}
-  }, [playerInfo, teamMembers, storageKey]);
-
-  // Pre-fill player info from account when dialog opens (only if fields are empty)
-  useEffect(() => {
-    if (isRegisterOpen && user) {
-      setPlayerInfo(prev => ({
-        uid: prev.uid || (user as any).freeFireUid || "",
-        name: prev.name || (user as any).inGameName || "",
-      }));
-    }
-  }, [isRegisterOpen]);
-
-  // Track whether the dialog was open before the user switched apps
-  useEffect(() => {
-    dialogWasOpenRef.current = isRegisterOpen;
-  }, [isRegisterOpen]);
-
-  // Re-open the dialog when the user comes back from another app (mobile)
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible" && dialogWasOpenRef.current) {
-        setIsRegisterOpen(true);
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+    const t = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(t);
   }, []);
 
+  const teamSize = teamSizeForMode(tournament?.gameMode);
   useEffect(() => {
-    if (!tournament?.startDateTime || tournament.status !== "upcoming") return;
+    if (!tournament) return;
+    setTeamMembers(prev => {
+      const needed = Math.max(0, teamSize - 1);
+      if (prev.length === needed) return prev;
+      return Array.from({ length: needed }, (_, i) => prev[i] ?? { uid: "", name: "" });
+    });
+  }, [tournament?.gameMode, teamSize]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const compute = () => {
-      const diff = differenceInSeconds(new Date(tournament.startDateTime), new Date());
-      if (diff <= 0) return { d: 0, h: 0, m: 0, s: 0 };
-      return { d: Math.floor(diff / 86400), h: Math.floor((diff % 86400) / 3600), m: Math.floor((diff % 3600) / 60), s: diff % 60 };
+  useEffect(() => {
+    if (registerOpen && user) {
+      setPlayerInfo(prev => ({ uid: prev.uid || user.freeFireUid || "", name: prev.name || user.inGameName || "" }));
+    }
+  }, [registerOpen, user]);
+
+  // Dynamic SEO for shareable detail pages.
+  useEffect(() => {
+    if (!tournament) return;
+    const prevTitle = document.title;
+    document.title = `${tournament.title} — FREARENA`;
+    const setMeta = (selector: string, attr: string, value: string) => {
+      document.querySelector(selector)?.setAttribute(attr, value);
     };
+    const desc = `${tournament.gameMode} on ${tournament.mapName}, prize ${formatMoney(tournament.prizePool)}, entry ${tournament.entryFee > 0 ? formatMoney(tournament.entryFee) : "free"}, starts ${format(new Date(tournament.startDateTime), "PPP p")}.`;
+    setMeta('meta[name="description"]', "content", desc);
+    setMeta('meta[property="og:title"]', "content", `${tournament.title} — FREARENA`);
+    setMeta('meta[property="og:description"]', "content", desc);
+    if (tournament.bannerUrl) setMeta('meta[property="og:image"]', "content", tournament.bannerUrl);
+    return () => { document.title = prevTitle; };
+  }, [tournament?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Populate immediately so there's no blank flash
-    setTimeLeft(compute());
+  const invalidateAll = () => {
+    qc.invalidateQueries({ queryKey: getGetTournamentQueryKey(tournamentId) });
+    qc.invalidateQueries({ queryKey: getGetMeQueryKey() });
+    qc.invalidateQueries({ queryKey: ["wallet"] });
+    qc.invalidateQueries({ queryKey: ["my-matches"] });
+    qc.invalidateQueries({ queryKey: getGetTournamentsQueryKey({ status: "upcoming", limit: 50, page: 1 }) });
+  };
 
-    const interval = setInterval(() => {
-      const t = compute();
-      setTimeLeft(t);
-      if (t.d === 0 && t.h === 0 && t.m === 0 && t.s === 0) clearInterval(interval);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [tournament?.startDateTime, tournament?.status]);
+  const action = useMutation({
+    mutationFn: async (kind: "cancel" | "checkin" | "waitlist") =>
+      kind === "cancel" ? cancelRegistration(tournamentId)
+        : kind === "checkin" ? checkIn(tournamentId)
+        : joinWaitlist(tournamentId, [playerInfo, ...teamMembers].map((m, i) => ({ uid: m.uid.trim(), name: m.name.trim(), self: i === 0 }))),
+    onSuccess: (data, kind) => {
+      toast({ title: kind === "cancel" ? "Registration cancelled" : kind === "checkin" ? "Checked in" : "Added to waitlist", description: data.message });
+      invalidateAll();
+    },
+    onError: (err, kind) => toast({
+      title: kind === "cancel" ? "Cancellation unavailable" : kind === "checkin" ? "Check-in unavailable" : "Waitlist unavailable",
+      description: isFeatureUnavailable(err)
+        ? "This action is not available yet on the server. Contact support if you need help with this tournament."
+        : errorMessage(err),
+      variant: "destructive",
+    }),
+  });
 
-  const updateMember = (index: number, field: "uid" | "name", value: string) => {
-    setTeamMembers(prev => prev.map((m, i) => i === index ? { ...m, [field]: value } : m));
+  const report = useMutation({
+    mutationFn: () => disputeResult(tournamentId, reportText.trim()),
+    onSuccess: () => { toast({ title: "Dispute submitted", description: "Support will review it with the tournament evidence." }); setReportOpen(false); setReportText(""); },
+    onError: (err) => toast({ title: "Could not submit report", description: isFeatureUnavailable(err) ? "Use the support page for this dispute." : errorMessage(err), variant: "destructive" }),
+  });
+
+  const payable = (tournament?.entryFee ?? 0) * teamSize;
+  const walletBalance = user?.walletBalance ?? null;
+  const realMoney = depositAvailability(paymentConfig.data, { isError: paymentConfig.isError, isLoading: paymentConfig.isLoading });
+  const paidBlocked = payable > 0 && !realMoney.enabled && !paymentConfig.isLoading;
+  const conflict = useMemo(() => {
+    const c = tournament?.scheduleConflict;
+    if (!c) return null;
+    return typeof c === "string" ? c : "You may already be registered for another tournament at this time. Check My Matches before paying.";
+  }, [tournament?.scheduleConflict]);
+
+  if (!validId) return <ErrorState error={{ status: 404 }} title="Tournament not found" />;
+  if (detail.isLoading) return <LoadingState label="Loading tournament…" />;
+  if (detail.isError) return <ErrorState error={detail.error} title="Tournament could not be loaded" onRetry={() => detail.refetch()} retrying={detail.isFetching} />;
+  if (!tournament) return <ErrorState error={{ status: 404 }} title="Tournament not found" />;
+
+  const isFull = tournament.filledSlots >= tournament.maxSlots;
+  const registered = tournament.isRegistered;
+  const eligibleStatus = tournament.registrationStatus === "verified" || tournament.registrationStatus === "free";
+  const room = roomWindow(tournament.startDateTime, now);
+  const showRoom = registered && eligibleStatus && shouldShowRoomCredentials(tournament.startDateTime, tournament.roomId, tournament.roomPassword, now);
+  const deadlinePassed = tournament.registrationDeadline ? new Date(tournament.registrationDeadline) < now : new Date(tournament.startDateTime) <= now;
+  const canRegister = !registered && tournament.status === "upcoming" && !isFull && !deadlinePassed && !!user && !paidBlocked;
+  const modeLabel = tournament.gameMode === "squad" ? "Squad (4 players)" : tournament.gameMode === "duo" ? "Duo (2 players)" : "Solo";
+
+  const copyText = async (label: string, value: string) => {
+    try { await navigator.clipboard.writeText(value); toast({ title: `${label} copied` }); }
+    catch { toast({ title: "Copy failed", description: "Select the text and copy it manually.", variant: "destructive" }); }
   };
 
   const handleRegister = () => {
-    if (!user) {
-      toast({ title: "Login required", description: "You must be logged in to register.", variant: "destructive" });
+    const members = [playerInfo, ...teamMembers].map(m => ({ uid: m.uid.trim(), name: m.name.trim() }));
+    const validation = validateTeamMembers(members, teamSize);
+    if (validation) { setFormError(validation); return; }
+    if (!acceptedRules) { setFormError("Please confirm the rules and eligibility before registering."); return; }
+    if (paidBlocked) { setFormError(realMoney.reason); return; }
+    setFormError(null);
+    const allMembers = members.map((m, i) => ({ ...m, self: i === 0 }));
+    if (waitlistMode) {
+      action.mutate("waitlist", {
+        onSuccess: () => { setRegisterOpen(false); setWaitlistMode(false); },
+      });
       return;
     }
-    // Validate player's own UID and IGN
-    if (!playerInfo.uid.trim() || !playerInfo.name.trim()) {
-      toast({ title: "Your UID & IGN required", description: "Please enter your Free Fire UID and in-game name.", variant: "destructive" });
-      return;
-    }
-    // Validate team members
-    const invalidMember = teamMembers.find(m => !m.uid.trim() || !m.name.trim());
-    if (invalidMember) {
-      toast({ title: "Team details required", description: "Please fill in all teammate UIDs and IGNs.", variant: "destructive" });
-      return;
-    }
-
-    // Build full team list: player first (self: true), then teammates
-    const allMembers = [
-      { uid: playerInfo.uid.trim(), name: playerInfo.name.trim(), self: true },
-      ...teamMembers,
-    ];
-
-    register(
-      { id: tournamentId, data: { teamMembers: allMembers } },
-      {
-        onSuccess: () => {
-          toast({ title: "Registered Successfully!", description: payableAmount === 0 ? "You're in! Check 'My Matches' for room details." : `₹${payableAmount} deducted from your wallet. You're in!` });
-          setIsRegisterOpen(false);
-          try { sessionStorage.removeItem(storageKey); } catch {}
-          queryClient.invalidateQueries({ queryKey: getGetTournamentQueryKey(tournamentId) });
-          queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
-        },
-        onError: (err: any) => {
-          const errData = err?.data || err;
-          if (errData?.code === "INSUFFICIENT_BALANCE" || err?.status === 402) {
-            const required = errData?.required ?? tournament?.entryFee ?? 0;
-            const balance = errData?.balance ?? 0;
-            setInsufficientData({ required, balance });
-            setIsRegisterOpen(false);
-            setIsInsufficientOpen(true);
-          } else {
-            toast({ title: "Registration failed", description: errData?.error || errData?.message || "An error occurred", variant: "destructive" });
-          }
+    register.mutate({ id: tournamentId, data: { teamMembers: allMembers } }, {
+      onSuccess: (data: unknown) => {
+        const warning = (data as { scheduleConflict?: string } | null)?.scheduleConflict;
+        toast({
+          title: "Registered successfully",
+          description: `${payable > 0 ? `${formatMoney(payable)} deducted from your wallet. ` : ""}Check My Matches for check-in and room release.${warning ? ` Note: ${warning}` : ""}`,
+        });
+        setRegisterOpen(false);
+        invalidateAll();
+      },
+      onError: (err: unknown) => {
+        const e = err as { status?: number; data?: { code?: string; required?: number; balance?: number; scheduleConflict?: string } };
+        if (e.data?.code === "INSUFFICIENT_BALANCE" || e.status === 402) {
+          setInsufficient({ required: e.data?.required ?? payable, balance: e.data?.balance ?? walletBalance ?? 0 });
+          setRegisterOpen(false);
+        } else {
+          setFormError(errorMessage(err, "Registration failed. Please try again."));
         }
-      }
-    );
+      },
+    });
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-8 w-32 bg-card animate-pulse rounded" />
-        <div className="h-64 bg-card animate-pulse rounded-xl" />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[1,2,3].map(i => <div key={i} className="h-24 bg-card animate-pulse rounded-xl" />)}
-        </div>
-      </div>
-    );
-  }
-
-  if (!tournament) return <div className="text-center py-20 font-mono text-muted-foreground">Tournament not found.</div>;
-
-  const isFull = tournament.filledSlots >= tournament.maxSlots;
-  const canRegister = !tournament.isRegistered && tournament.status === "upcoming" && !isFull && !!user;
-  const showRoom = (tournament.isRegistered && (tournament.registrationStatus === "verified" || tournament.registrationStatus === "free")) && (tournament.roomId || tournament.roomPassword);
-
-  const modeLabel: Record<string, string> = { solo: "Solo", duo: "Duo", squad: "Squad (4 Players)" };
-  const walletBalance = (user as any)?.walletBalance ?? 0;
-
-  // Team-size multiplier: solo×1, duo×2, squad×4
-  const teamMultiplier = tournament.gameMode === "squad" ? 4 : tournament.gameMode === "duo" ? 2 : 1;
-  const payableAmount = (tournament.entryFee ?? 0) * teamMultiplier;
-  const canAfford = walletBalance >= payableAmount;
+  const entries = Array.isArray(results.data) ? (results.data as Array<Record<string, any>>) : [];
 
   return (
     <div className="space-y-8 pb-12">
-      {/* Back button */}
-      <Button variant="ghost" className="font-mono text-muted-foreground hover:text-foreground -ml-2 gap-1" onClick={() => navigate("/tournaments")}>
-        <ChevronLeft className="h-4 w-4" /> Back to Tournaments
+      <Button asChild variant="ghost" className="-ml-2 min-h-11 gap-1 text-muted-foreground">
+        <Link href="/tournaments"><ChevronLeft className="h-4 w-4" aria-hidden /> Back to tournaments</Link>
       </Button>
 
-      {/* Banner */}
-      <div className="relative h-56 md:h-72 rounded-xl overflow-hidden border border-primary/20">
-        <img
-          src={tournament.bannerUrl || getDefaultBanner(tournament.gameMode)}
-          alt={tournament.title}
-          className="w-full h-full object-cover"
-          onError={(e) => { (e.target as HTMLImageElement).src = getDefaultBanner("squad"); }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-background via-background/50 to-transparent" />
-        <div className="absolute bottom-0 left-0 p-6">
-          <div className="flex flex-wrap gap-2 mb-3">
-            <span className={`text-xs font-mono px-3 py-1 border rounded font-bold uppercase ${tournament.status === "upcoming" ? "text-primary border-primary/30 bg-primary/10" : tournament.status === "ongoing" ? "text-secondary border-secondary/30 bg-secondary/10" : "text-muted-foreground border-border bg-card/50"}`}>
-              {tournament.status}
-            </span>
-            <span className="text-xs font-mono px-3 py-1 border border-border/50 rounded text-muted-foreground bg-card/50 uppercase">{modeLabel[tournament.gameMode] || tournament.gameMode}</span>
+      <div className="relative overflow-hidden rounded-xl border border-primary/20">
+        {tournament.bannerUrl ? <img src={tournament.bannerUrl} alt="" width={1280} height={420} className="h-52 w-full object-cover sm:h-64 md:h-72" onError={e => { e.currentTarget.style.display = "none"; }} /> : <div className="arena-grid h-52 w-full bg-[radial-gradient(circle_at_85%_10%,hsl(var(--primary)/0.42),transparent_45%),linear-gradient(135deg,hsl(var(--surface-2)),hsl(var(--background)))] sm:h-64 md:h-72" aria-hidden><span className="absolute right-6 top-5 font-display text-6xl font-black text-white/[0.06]">{modeLabel.toUpperCase()}</span></div>}
+        <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent" />
+        <div className="absolute bottom-0 left-0 right-0 space-y-2 p-5 sm:p-6">
+          <div className="flex flex-wrap gap-2">
+            <span className="rounded border border-primary/40 bg-background/80 px-3 py-1 text-xs font-bold uppercase text-primary-text">{tournament.status}</span>
+            <span className="rounded border border-border bg-background/80 px-3 py-1 text-xs uppercase text-muted-foreground">{modeLabel}</span>
+            {isFull && <span className="rounded border border-destructive/50 bg-background/80 px-3 py-1 text-xs font-bold uppercase text-destructive">Full</span>}
           </div>
-          <h1 className="text-3xl md:text-4xl font-black font-display uppercase tracking-wider text-white drop-shadow-[0_0_10px_rgba(0,0,0,0.8)]">{tournament.title}</h1>
+          <h1 className="break-words font-display text-3xl font-black font-bold sm:text-4xl">{tournament.title}</h1>
+          <TrustBadges t={tournament} />
         </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card className="bg-card/50 border-primary/20"><CardContent className="p-4">
-          <IndianRupee className="h-5 w-5 text-primary mb-1" />
-          <p className="text-xs font-mono text-muted-foreground">Prize Pool</p>
-          <p className="text-xl font-bold font-display text-primary">₹{tournament.prizePool}</p>
-        </CardContent></Card>
-        <Card className="bg-card/50 border-secondary/20"><CardContent className="p-4">
-          <IndianRupee className="h-5 w-5 text-secondary mb-1" />
-          <p className="text-xs font-mono text-muted-foreground">Entry Fee</p>
-          <p className="text-xl font-bold font-display text-secondary">{tournament.entryFee === 0 ? "FREE" : `₹${tournament.entryFee}`}</p>
-          {tournament.entryFee > 0 && teamMultiplier > 1 && (
-            <p className="text-xs font-mono text-muted-foreground mt-0.5">Total: ₹{payableAmount} ({modeLabel[tournament.gameMode]})</p>
-          )}
-        </CardContent></Card>
-        <Card className="bg-card/50 border-border/30"><CardContent className="p-4">
-          <Users className="h-5 w-5 text-foreground mb-1" />
-          <p className="text-xs font-mono text-muted-foreground">Slots</p>
-          <p className="text-xl font-bold font-display">{tournament.filledSlots}/{tournament.maxSlots}</p>
-        </CardContent></Card>
-        <Card className="bg-card/50 border-border/30"><CardContent className="p-4">
-          <Map className="h-5 w-5 text-foreground mb-1" />
-          <p className="text-xs font-mono text-muted-foreground">Map</p>
-          <p className="text-xl font-bold font-display">{tournament.mapName}</p>
-        </CardContent></Card>
-      </div>
+      <section aria-label="Tournament facts" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {[
+          ["Prize pool", formatMoney(tournament.prizePool)],
+          ["Entry fee", tournament.entryFee === 0 ? "FREE" : `${formatMoney(tournament.entryFee)} / player`],
+          ["Slots", `${tournament.filledSlots}/${tournament.maxSlots}`],
+          ["Map", tournament.mapName ?? "—"],
+          ["Starts", format(new Date(tournament.startDateTime), "MMM d, h:mm a")],
+          ["Per-kill prize", tournament.perKillPrize ? formatMoney(tournament.perKillPrize) : "—"],
+          ["Team total", payable === 0 ? "FREE" : formatMoney(payable)],
+          ["Room opens", format(room.opensAt, "MMM d, h:mm a")],
+        ].map(([label, value]) => (
+          <Card key={label} className="border-border/50 bg-card/50"><CardContent className="p-4">
+            <p className="text-xs uppercase text-muted-foreground">{label}</p>
+            <p className="mt-1 break-words font-display text-lg font-bold sm:text-xl">{value}</p>
+          </CardContent></Card>
+        ))}
+      </section>
 
-      {/* Countdown */}
-      {tournament.status === "upcoming" && timeLeft && (
-        <Card className="bg-card/50 border-primary/20 neon-border">
-          <CardContent className="p-6 flex flex-col items-center">
-            <p className="text-xs font-mono text-muted-foreground uppercase tracking-widest mb-4">Starts In</p>
-            <div className="flex gap-4 md:gap-8">
-              {[["d", "Days"], ["h", "Hrs"], ["m", "Min"], ["s", "Sec"]].map(([key, label]) => (
-                <div key={key} className="flex flex-col items-center">
-                  <span className="text-4xl md:text-5xl font-black font-display text-primary neon-text tabular-nums">{String(timeLeft[key as keyof typeof timeLeft]).padStart(2, "0")}</span>
-                  <span className="text-xs font-mono text-muted-foreground mt-1">{label}</span>
-                </div>
-              ))}
+      {conflict && <DisabledReason>{conflict}</DisabledReason>}
+      {paidBlocked && !registered && <DisabledReason>{realMoney.reason} Paid registration for this tournament is disabled until payment configuration is restored.</DisabledReason>}
+
+      <section aria-label="Registration" className="space-y-4">
+        {registered ? (
+          <Card className="border-success/30 bg-card/50"><CardContent className="space-y-4 p-5">
+            <h2 className="flex items-center gap-2 font-display text-xl font-bold font-bold text-success">
+              <CheckCircle2 className="h-5 w-5" aria-hidden /> You are registered
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Status: <strong className="uppercase text-foreground">{tournament.registrationStatus ?? "registered"}</strong>
+              {tournament.checkedIn ? " · Checked in" : ""}
+              {tournament.waitlisted ? ` · Waitlist${tournament.waitlistPosition ? ` #${tournament.waitlistPosition}` : ""}` : ""}
+            </p>
+            {showRoom ? (
+              <div className="space-y-3 rounded border border-success/30 bg-success/5 p-4">
+                <p className="flex items-center gap-2 font-bold text-success"><Unlock className="h-4 w-4" aria-hidden /> Room open — join now</p>
+                {[["Room ID", tournament.roomId!], ["Password", tournament.roomPassword!]].map(([label, value]) => (
+                  <div key={label} className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="break-all">{label}: <strong className="tracking-widest">{value}</strong></p>
+                    <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => copyText(label, value)} aria-label={`Copy ${label}`}>
+                      <Copy className="mr-1 h-4 w-4" aria-hidden /> Copy
+                    </Button>
+                  </div>
+                ))}
+                <p className="text-xs text-muted-foreground">Do not share room credentials. Players whose UID is not registered may be removed.</p>
+              </div>
+            ) : eligibleStatus ? (
+              <p className="flex items-start gap-2 rounded border border-border/40 bg-background/50 p-3 text-sm text-muted-foreground">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                {room.state === "too-early"
+                  ? `Room details appear here at ${format(room.opensAt, "MMM d, h:mm a")} (15 minutes before start), only for registered players.`
+                  : room.state === "closed"
+                    ? "The room release window has closed. If you could not join, contact support with your UID."
+                    : "Room details are not posted yet. They will appear here inside the release window."}
+              </p>
+            ) : (
+              <DisabledReason>Your registration is not verified yet, so room details are unavailable. If payment is pending, wait for verification or contact support.</DisabledReason>
+            )}
+            <div className="flex flex-wrap gap-3">
+              {tournament.status === "upcoming" && !tournament.checkedIn && (
+                <Button type="button" className="min-h-11" disabled={action.isPending} onClick={() => action.mutate("checkin")}>
+                  {action.isPending ? "Checking in…" : "Check in"}
+                </Button>
+              )}
+              <Button asChild variant="outline" className="min-h-11"><Link href="/my-matches">Open My Matches</Link></Button>
+              {tournament.status === "upcoming" && (
+                <Button type="button" variant="outline" className="min-h-11 border-destructive/50 text-destructive" disabled={action.isPending}
+                  onClick={() => setConfirm({
+                    title: "Cancel your registration?",
+                    description: payable > 0
+                      ? `Your slot will be released. Refund of ${formatMoney(payable)} follows the tournament refund policy${tournament.refundPolicy ? `: ${tournament.refundPolicy}` : " and is confirmed by the server response"}.`
+                      : "Your slot will be released for another player.",
+                    confirmLabel: "Cancel registration", destructive: true,
+                    onConfirm: async () => { await action.mutateAsync("cancel").catch(() => {}); setConfirm(null); },
+                  })}>
+                  Cancel registration
+                </Button>
+              )}
             </div>
+          </CardContent></Card>
+        ) : tournament.status === "upcoming" ? (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {authLoading ? <LoadingState label="Checking session…" />
+              : !user ? (
+                <Button asChild size="lg" className="min-h-12 flex-1 font-bold font-bold">
+                  <Link href={`/login?returnTo=${encodeURIComponent(`/tournaments/${tournamentId}`)}`}><Swords className="mr-2 h-5 w-5" aria-hidden /> Log in to join</Link>
+                </Button>
+              ) : isFull ? (
+                <>
+                  <Button type="button" size="lg" disabled className="min-h-12 flex-1 font-bold font-bold">Tournament full</Button>
+                  <Button type="button" size="lg" variant="outline" className="min-h-12 font-bold font-bold" onClick={() => { setWaitlistMode(true); setRegisterOpen(true); }}>
+                    Join waitlist
+                  </Button>
+                </>
+              ) : deadlinePassed ? (
+                <DisabledReason>Registration for this tournament has closed.</DisabledReason>
+              ) : (
+                <Button type="button" size="lg" disabled={!canRegister} onClick={() => setRegisterOpen(true)} className="min-h-12 flex-1 font-bold font-bold">
+                  <Swords className="mr-2 h-5 w-5" aria-hidden /> Join tournament{payable > 0 ? ` · ${formatMoney(payable)}` : " · Free"}
+                </Button>
+              )}
+            <Button type="button" variant="ghost" className="min-h-11" onClick={() => copyText("Tournament link", window.location.href)}>
+              <Copy className="mr-2 h-4 w-4" aria-hidden /> Share link
+            </Button>
+          </div>
+        ) : (
+          <DisabledReason>{tournament.status === "ongoing" ? "This tournament has started. Registration is closed." : "This tournament is completed. See the final results below."}</DisabledReason>
+        )}
+      </section>
+
+      <section aria-labelledby="rules-heading" className="grid gap-4 lg:grid-cols-2">
+        <Card className="border-border/50 bg-card/40">
+          <CardHeader><CardTitle id="rules-heading" className="font-display text-lg font-bold">Rules & eligibility</CardTitle></CardHeader>
+          <CardContent className="space-y-3 text-sm text-muted-foreground">
+            {tournament.description && <p className="whitespace-pre-line">{tournament.description}</p>}
+            {tournament.rules && <p className="whitespace-pre-line">{tournament.rules}</p>}
+            <ul className="list-disc space-y-1.5 pl-5">
+              <li>Join with the exact UID and IGN you register. Wrong UID may mean removal without refund.</li>
+              <li>No hacks, panels, teaming with other squads, or emulator use where the tournament bans it.</li>
+              <li>Room credentials are for registered players only and appear 15 minutes before start.</li>
+              <li>Check in before the deadline when check-in is open; no-shows can lose their slot to the waitlist.</li>
+              {tournament.refundPolicy && <li>Refunds: {tournament.refundPolicy}</li>}
+              {tournament.registrationDeadline && <li>Registration closes {format(new Date(tournament.registrationDeadline), "PPP p")}.</li>}
+              {tournament.checkInDeadline && <li>Check-in closes {format(new Date(tournament.checkInDeadline), "PPP p")}.</li>}
+            </ul>
+          </CardContent>
+        </Card>
+        <Card className="border-border/50 bg-card/40">
+          <CardHeader><CardTitle className="font-display text-lg font-bold">Points & prize trust</CardTitle></CardHeader>
+          <CardContent className="space-y-3 text-sm text-muted-foreground">
+            <p>Placement points: 1st 12 · 2nd 8 · 3rd 6 · 4th–6th 4 · 7th–10th 2 · 11th–15th 1. Each kill adds 1 point. Ties are decided by the published result order.</p>
+            <dl className="space-y-1.5">
+              <div className="flex justify-between gap-3"><dt>Prize pool</dt><dd className="font-bold text-foreground">{formatMoney(tournament.prizePool)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Per-kill prize</dt><dd className="font-bold text-foreground">{tournament.perKillPrize ? formatMoney(tournament.perKillPrize) : "—"}</dd></div>
+              {(tournament.prizeStatus || tournament.prizePayoutStatus) && (
+                <div className="flex justify-between gap-3"><dt>Prize status</dt><dd className="font-bold uppercase text-foreground">{tournament.prizePayoutStatus ?? tournament.prizeStatus}</dd></div>
+              )}
+              {tournament.resultsVerified != null && (
+                <div className="flex justify-between gap-3"><dt>Results verified</dt><dd className="font-bold text-foreground">{tournament.resultsVerified ? "Yes" : "Pending"}</dd></div>
+              )}
+              {tournament.disputeDeadline && (
+                <div className="flex justify-between gap-3"><dt>Dispute by</dt><dd className="font-bold text-foreground">{format(new Date(tournament.disputeDeadline), "MMM d, h:mm a")}</dd></div>
+              )}
+            </dl>
+            <TrustBadges t={tournament} />
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => user ? setReportOpen(true) : toast({ title: "Log in to report", variant: "destructive" })}>
+              <Flag className="mr-2 h-4 w-4" aria-hidden /> Report a problem / dispute
+            </Button>
+          </CardContent>
+        </Card>
+      </section>
+
+      {tournament.status === "completed" && (
+        <Card className="border-success/20 bg-card/50">
+          <CardHeader><CardTitle className="flex items-center gap-2 font-display font-bold text-success">
+            <Crown className="h-5 w-5" aria-hidden /> Final results
+          </CardTitle></CardHeader>
+          <CardContent>
+            {results.isLoading ? <LoadingState label="Loading results…" />
+              : results.isError ? <ErrorState error={results.error} title="Results could not be loaded" onRetry={() => results.refetch()} retrying={results.isFetching} />
+              : entries.length === 0 ? <EmptyState title="Results not posted yet" description="The organizer has not published verified results for this tournament yet." />
+              : (
+                <div className="overflow-x-auto">
+                  <Table className="min-w-[620px]">
+                    <caption className="sr-only">Final tournament results with placement, kills, points breakdown and prize</caption>
+                    <TableHeader><TableRow>
+                      <TableHead scope="col">Rank</TableHead><TableHead scope="col">Player</TableHead>
+                      <TableHead scope="col" className="text-right">Placement</TableHead><TableHead scope="col" className="text-right">Kills</TableHead>
+                      <TableHead scope="col" className="text-right">Points (place + kills)</TableHead><TableHead scope="col" className="text-right">Prize</TableHead>
+                      <TableHead scope="col">Payout</TableHead>
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {entries.map((entry, i) => {
+                        const placement = Number(entry.placement ?? 0);
+                        const kills = Number(entry.kills ?? 0);
+                        const total = Number(entry.totalPoints ?? entry.points ?? placementPoints(placement) + kills);
+                        const prize = Number(entry.prize ?? entry.prizeWon ?? 0);
+                        return (
+                          <TableRow key={entry.id ?? i} className={placement === 1 ? "bg-success/5" : ""}>
+                            <TableCell className="font-bold">#{entry.rank ?? i + 1}</TableCell>
+                            <TableCell className="font-bold">
+                              {entry.user?.id ? <Link href={`/profile/${entry.user.id}`} className="underline-offset-4 hover:underline">{entry.user?.inGameName ?? "Player"}</Link> : (entry.user?.inGameName ?? "—")}
+                              {placement === 1 && <span className="ml-2 rounded border border-yellow-400/40 bg-yellow-400/10 px-2 py-0.5 text-xs font-bold text-yellow-300">BOOYAH</span>}
+                            </TableCell>
+                            <TableCell className="text-right">#{placement || "—"}</TableCell>
+                            <TableCell className="text-right">{kills}</TableCell>
+                            <TableCell className="text-right font-bold text-primary-text">{total} <span className="font-normal text-muted-foreground">({placementPoints(placement)} + {kills})</span></TableCell>
+                            <TableCell className="text-right font-bold text-success">{prize > 0 ? formatMoney(prize) : "—"}</TableCell>
+                            <TableCell className="text-xs uppercase">{entry.payoutStatus ?? entry.prizeStatus ?? (prize > 0 ? "pending" : "—")}</TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
           </CardContent>
         </Card>
       )}
 
-      {/* Registration / Room */}
-      <div className="flex flex-col sm:flex-row gap-4">
-        {tournament.isRegistered ? (
-          <Card className="flex-1 bg-card/50 border-secondary/30">
-            <CardContent className="p-5">
-              <div className="flex items-center gap-2 mb-2">
-                <Zap className="h-5 w-5 text-secondary" />
-                <span className="font-bold font-display uppercase tracking-wider text-secondary">You're Registered</span>
-              </div>
-              <p className="text-sm font-mono text-muted-foreground">
-                Status: <span className={tournament.registrationStatus === "verified" || tournament.registrationStatus === "free" ? "text-secondary" : "text-yellow-500"}>{tournament.registrationStatus?.toUpperCase()}</span>
-              </p>
-              {showRoom && (
-                <div className="mt-4 p-4 bg-secondary/5 border border-secondary/30 rounded font-mono">
-                  <div className="flex items-center gap-2 mb-2 text-secondary font-bold"><Unlock className="h-4 w-4" /> Room Open</div>
-                  <p>Room ID: <span className="text-foreground font-bold tracking-widest">{tournament.roomId}</span></p>
-                  <p>Password: <span className="text-foreground font-bold tracking-widest">{tournament.roomPassword}</span></p>
-                </div>
-              )}
-              {!showRoom && (tournament.registrationStatus === "verified" || tournament.registrationStatus === "free") && (
-                <div className="mt-4 p-3 bg-background/50 border border-border/30 rounded font-mono text-xs text-muted-foreground flex items-center gap-2">
-                  <Lock className="h-4 w-4" /> Room details will appear 15 minutes before the match starts.
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        ) : (
-          tournament.status === "upcoming" && (
-            <Dialog open={isRegisterOpen} onOpenChange={setIsRegisterOpen}>
-              <DialogTrigger asChild>
-                <Button size="lg" disabled={isFull || !user} className="flex-1 bg-primary hover:bg-primary/90 text-primary-foreground font-bold uppercase tracking-widest clip-path-slant rounded-none h-14 shadow-[0_0_20px_rgba(0,245,255,0.4)]">
-                  <Swords className="h-5 w-5 mr-2" />
-                  {isFull ? "Tournament Full" : user ? "Join Tournament" : "Login to Join"}
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="bg-card border-primary/30 max-w-lg max-h-[90vh] overflow-y-auto">
-                <DialogHeader>
-                  <DialogTitle className="font-display uppercase tracking-wider text-primary">Join Tournament</DialogTitle>
-                </DialogHeader>
-                <div className="space-y-5 pt-2">
-                  <p className="text-sm font-mono text-muted-foreground">{tournament.title}</p>
-
-                  {/* Mode info */}
-                  <div className="bg-primary/5 border border-primary/20 rounded p-3 text-xs font-mono">
-                    <span className="text-primary font-bold">{modeLabel[tournament.gameMode]}</span>
-                    {tournament.gameMode === "duo" && " — You + 1 teammate"}
-                    {tournament.gameMode === "squad" && " — You + 3 teammates"}
-                    {tournament.gameMode === "solo" && " — Solo entry"}
-                  </div>
-
-                  {/* Player roster — dynamically built from game mode */}
-                  <div className="space-y-3">
-                    <Label className="font-mono text-xs uppercase text-muted-foreground flex items-center gap-1">
-                      <span className="text-secondary">★</span> Player Details
-                      <span className="ml-1 text-primary">
-                        ({tournament.gameMode === "solo" ? "1 Player" : tournament.gameMode === "duo" ? "2 Players" : "4 Players"})
-                      </span>
-                    </Label>
-
-                    {/* Owner / Player 1 */}
-                    <div className="p-3 bg-secondary/5 border border-secondary/30 rounded space-y-2">
-                      <p className="text-xs font-mono font-bold text-secondary uppercase tracking-wider">
-                        Player 1 — Owner (You)
-                      </p>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <Label className="font-mono text-xs text-muted-foreground">Free Fire UID</Label>
-                          <Input
-                            value={playerInfo.uid}
-                            onChange={e => setPlayerInfo(p => ({ ...p, uid: e.target.value }))}
-                            placeholder="e.g. 1234567890"
-                            className="bg-background/30 border-border/50 font-mono mt-1"
-                          />
-                        </div>
-                        <div>
-                          <Label className="font-mono text-xs text-muted-foreground">In-Game Name</Label>
-                          <Input
-                            value={playerInfo.name}
-                            onChange={e => setPlayerInfo(p => ({ ...p, name: e.target.value }))}
-                            placeholder="Your IGN"
-                            className="bg-background/30 border-border/50 font-mono mt-1"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Teammates — Player 2, 3, 4 */}
-                    {teamMembers.map((member, i) => (
-                      <div key={i} className="p-3 bg-background/50 border border-border/30 rounded space-y-2">
-                        <p className="text-xs font-mono font-bold text-muted-foreground uppercase tracking-wider">
-                          Player {i + 2} — Teammate {i + 1}
-                        </p>
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <Label className="font-mono text-xs text-muted-foreground">Free Fire UID</Label>
-                            <Input value={member.uid} onChange={e => updateMember(i, "uid", e.target.value)} placeholder="e.g. 1234567890" className="bg-background/30 border-border/50 font-mono mt-1" />
-                          </div>
-                          <div>
-                            <Label className="font-mono text-xs text-muted-foreground">In-Game Name</Label>
-                            <Input value={member.name} onChange={e => updateMember(i, "name", e.target.value)} placeholder="Teammate IGN" className="bg-background/30 border-border/50 font-mono mt-1" />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                    <p className="text-xs font-mono text-muted-foreground">You can update your UID/IGN if playing on a different account.</p>
-                  </div>
-
-                  {/* Payment info */}
-                  {tournament.entryFee > 0 ? (
-                    <div className={`border rounded p-4 font-mono text-sm space-y-2 ${canAfford ? "bg-primary/5 border-primary/20" : "bg-destructive/5 border-destructive/30"}`}>
-                      <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground">Fee per player</span>
-                        <span className="font-bold">₹{tournament.entryFee}</span>
-                      </div>
-                      {teamMultiplier > 1 && (
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-muted-foreground">Team size ({modeLabel[tournament.gameMode]})</span>
-                          <span className="text-muted-foreground">× {teamMultiplier}</span>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between border-t border-border/30 pt-2">
-                        <span className="text-muted-foreground font-bold">Total Payable</span>
-                        <span className="font-bold text-primary text-base">₹{payableAmount}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground">Your Wallet</span>
-                        <span className={`font-bold ${canAfford ? "text-secondary" : "text-destructive"}`}>₹{walletBalance}</span>
-                      </div>
-                      {canAfford ? (
-                        <div className="text-xs text-muted-foreground pt-1 border-t border-border/30">
-                          ✓ ₹{payableAmount} will be deducted from your wallet instantly upon joining.
-                        </div>
-                      ) : (
-                        <div className="text-xs text-destructive pt-1 border-t border-destructive/20 flex items-center gap-1">
-                          <AlertTriangle className="h-3 w-3" /> Insufficient balance. You need ₹{payableAmount - walletBalance} more.
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="bg-secondary/10 border border-secondary/30 rounded p-3 font-mono text-sm text-secondary">
-                      ✓ Free tournament — No payment needed!
-                    </div>
-                  )}
-
-                  {canAfford || payableAmount === 0 ? (
-                    <Button onClick={handleRegister} disabled={isRegistering} className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold uppercase tracking-widest">
-                      {isRegistering ? "Registering..." : payableAmount > 0 ? `Confirm & Pay ₹${payableAmount}` : "Confirm Registration"}
-                    </Button>
-                  ) : (
-                    <Button onClick={() => { setIsRegisterOpen(false); navigate("/wallet"); }} className="w-full bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold uppercase tracking-widest">
-                      <Wallet className="h-4 w-4 mr-2" /> Deposit to Join
-                    </Button>
-                  )}
-                </div>
-              </DialogContent>
-            </Dialog>
-          )
-        )}
-
-        {!user && tournament.status === "upcoming" && (
-          <p className="text-sm font-mono text-muted-foreground self-center">
-            <a href="/login" className="text-primary hover:underline">Login</a> to register for this tournament.
-          </p>
-        )}
-      </div>
-
-      {/* Insufficient Balance Dialog */}
-      <Dialog open={isInsufficientOpen} onOpenChange={setIsInsufficientOpen}>
-        <DialogContent className="bg-card border-destructive/40 max-w-sm">
+      <Dialog open={registerOpen} onOpenChange={open => { if (!register.isPending) setRegisterOpen(open); }}>
+        <DialogContent className="max-w-lg border-primary/30 bg-card">
           <DialogHeader>
-            <DialogTitle className="font-display uppercase tracking-wider text-destructive flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5" /> Deposit Required
-            </DialogTitle>
+            <DialogTitle className="font-display font-bold text-primary-text">{waitlistMode ? "Join waitlist" : "Join tournament"}</DialogTitle>
+            <DialogDescription>{tournament.title} · {modeLabel} · {format(new Date(tournament.startDateTime), "PPP p")} · {tournament.mapName}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 pt-2 font-mono text-sm">
-            <div className="bg-destructive/5 border border-destructive/20 rounded p-4 space-y-2">
-              <div className="flex justify-between"><span className="text-muted-foreground">Required</span><span className="font-bold text-destructive">₹{insufficientData?.required}</span></div>
-              <div className="flex justify-between"><span className="text-muted-foreground">Your Balance</span><span className="font-bold">₹{insufficientData?.balance}</span></div>
-              <div className="flex justify-between border-t border-border/30 pt-2"><span className="text-muted-foreground">Shortfall</span><span className="font-bold text-yellow-500">₹{(insufficientData?.required ?? 0) - (insufficientData?.balance ?? 0)}</span></div>
-            </div>
-            <p className="text-muted-foreground text-xs">Add money to your FF Arena wallet to join this tournament. Deposits are approved within a few minutes.</p>
-            <div className="flex gap-3">
-              <Button onClick={() => navigate("/wallet")} className="flex-1 bg-secondary hover:bg-secondary/90 text-secondary-foreground font-bold uppercase tracking-widest">
-                <Wallet className="h-4 w-4 mr-2" /> Go to Wallet
+          <div className="space-y-5">
+            {conflict && <DisabledReason>{conflict}</DisabledReason>}
+            <fieldset className="space-y-3">
+              <legend className="text-xs uppercase text-muted-foreground">Player details ({teamSize} player{teamSize === 1 ? "" : "s"})</legend>
+              {[{ member: playerInfo, label: "Player 1 — You", set: (m: TeamMember) => setPlayerInfo(m) },
+                ...teamMembers.map((member, i) => ({
+                  member, label: `Player ${i + 2} — Teammate ${i + 1}`,
+                  set: (m: TeamMember) => setTeamMembers(prev => prev.map((x, j) => j === i ? m : x)),
+                }))].map(({ member, label, set }, i) => (
+                <div key={label} className="space-y-2 rounded border border-border/40 bg-background/40 p-3">
+                  <p className="text-xs font-bold font-bold text-muted-foreground">{label}</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`reg-uid-${i}`}>Free Fire UID</Label>
+                      <Input id={`reg-uid-${i}`} inputMode="numeric" autoComplete="off" value={member.uid}
+                        onChange={e => set({ ...member, uid: e.target.value })} placeholder="1234567890" className="font-mono" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`reg-ign-${i}`}>In-game name</Label>
+                      <Input id={`reg-ign-${i}`} autoComplete="off" value={member.name}
+                        onChange={e => set({ ...member, name: e.target.value })} placeholder="IGN" className="font-mono" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <p className="text-xs text-muted-foreground">Every UID must be different. Use the exact account that will enter the room.</p>
+            </fieldset>
+
+            {payable > 0 ? (
+              <div className="space-y-2 rounded border border-primary/20 bg-primary/5 p-4 text-sm">
+                <div className="flex justify-between"><span className="text-muted-foreground">Fee per player</span><span className="font-bold">{formatMoney(tournament.entryFee)}</span></div>
+                {teamSize > 1 && <div className="flex justify-between text-xs"><span className="text-muted-foreground">Team size</span><span>× {teamSize}</span></div>}
+                <div className="flex justify-between border-t border-border/30 pt-2"><span className="font-bold text-muted-foreground">Total payable</span><span className="font-bold text-primary-text">{formatMoney(payable)}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Your wallet</span><span className="font-bold">{walletBalance == null ? "Unavailable" : formatMoney(walletBalance)}</span></div>
+                {walletBalance != null && walletBalance < payable && (
+                  <p className="flex items-center gap-1 text-xs text-destructive"><AlertTriangle className="h-3.5 w-3.5" aria-hidden /> You need {formatMoney(payable - walletBalance)} more.</p>
+                )}
+              </div>
+            ) : <SuccessNote>Free tournament — no payment needed.</SuccessNote>}
+
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-muted-foreground">
+              <input type="checkbox" checked={acceptedRules} onChange={e => setAcceptedRules(e.target.checked)} className="mt-1 h-5 w-5 shrink-0 accent-cyan-400" />
+              <span>I confirm all UIDs/IGNs are correct and eligible, we accept the rules above (no hacks/teaming), and I understand the refund policy{payable > 0 ? ` and that ${formatMoney(payable)} will be deducted from my wallet` : ""}.</span>
+            </label>
+            {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
+
+            {payable > 0 && walletBalance != null && walletBalance < payable ? (
+              <Button asChild className="min-h-12 w-full font-bold font-bold">
+                <Link href="/wallet"><Wallet className="mr-2 h-4 w-4" aria-hidden /> Deposit to join</Link>
               </Button>
-              <Button variant="outline" className="border-border/50" onClick={() => setIsInsufficientOpen(false)}>Cancel</Button>
+            ) : (
+              <Button type="button" onClick={handleRegister} disabled={register.isPending || action.isPending || (paidBlocked && !waitlistMode)} className="min-h-12 w-full font-bold font-bold">
+                {register.isPending || action.isPending ? "Working…" : waitlistMode ? "Join waitlist" : payable > 0 ? `Confirm and pay ${formatMoney(payable)}` : "Confirm registration"}
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!insufficient} onOpenChange={open => { if (!open) setInsufficient(null); }}>
+        <DialogContent className="max-w-sm border-destructive/40 bg-card">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 font-display font-bold text-destructive">
+              <AlertTriangle className="h-5 w-5" aria-hidden /> Deposit required
+            </DialogTitle>
+            <DialogDescription>Your wallet balance is not enough for this registration. No amount was deducted.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 text-sm">
+            <div className="space-y-2 rounded border border-destructive/20 bg-destructive/5 p-4">
+              <div className="flex justify-between"><span className="text-muted-foreground">Required</span><span className="font-bold text-destructive">{formatMoney(insufficient?.required)}</span></div>
+              <div className="flex justify-between"><span className="text-muted-foreground">Your balance</span><span className="font-bold">{formatMoney(insufficient?.balance)}</span></div>
+              <div className="flex justify-between border-t border-border/30 pt-2"><span className="text-muted-foreground">Shortfall</span><span className="font-bold text-warning">{formatMoney(Math.max(0, (insufficient?.required ?? 0) - (insufficient?.balance ?? 0)))}</span></div>
+            </div>
+            <div className="flex gap-3">
+              <Button asChild className="min-h-11 flex-1 font-bold font-bold"><Link href="/wallet"><Wallet className="mr-2 h-4 w-4" aria-hidden /> Go to wallet</Link></Button>
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => setInsufficient(null)}>Cancel</Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
 
-      {tournament.description && (
-        <Card className="bg-card/30 border-border/30">
-          <CardContent className="p-5">
-            <p className="text-sm text-muted-foreground font-mono leading-relaxed">{tournament.description}</p>
-          </CardContent>
-        </Card>
-      )}
+      <Dialog open={reportOpen} onOpenChange={open => { if (!report.isPending) setReportOpen(open); }}>
+        <DialogContent className="max-w-md border-primary/30 bg-card">
+          <DialogHeader>
+            <DialogTitle className="font-display font-bold">Report / dispute</DialogTitle>
+            <DialogDescription>Describe what happened, with UIDs, placement and any screenshot or video link. Do not share passwords or OTPs.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="dispute-text">Details</Label>
+              <textarea id="dispute-text" value={reportText} onChange={e => setReportText(e.target.value)} rows={5} maxLength={2000}
+                className="w-full rounded-md border border-input bg-background/50 px-3 py-2 text-sm" placeholder="Match time, UIDs involved, what rule was broken, evidence link…" />
+            </div>
+            <Button type="button" className="min-h-11 w-full" disabled={report.isPending || reportText.trim().length < 10} onClick={() => report.mutate()}>
+              {report.isPending ? "Submitting…" : "Submit report"}
+            </Button>
+            <p className="text-sm text-muted-foreground">Prefer direct help? <Link href="/support" className="text-primary-text underline">Open support</Link>.</p>
+          </div>
+        </DialogContent>
+      </Dialog>
 
-      {/* Results (completed) */}
-      {tournament.status === "completed" && (
-        <Card className="bg-card/50 border-secondary/20">
-          <CardHeader>
-            <CardTitle className="font-display uppercase tracking-wider text-secondary flex items-center gap-2">
-              <Crown className="h-5 w-5" /> Final Results
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {isLoadingLeaderboard ? (
-              <div className="space-y-2">{[1,2,3].map(i => <div key={i} className="h-10 bg-border/20 rounded animate-pulse" />)}</div>
-            ) : !Array.isArray(leaderboard) || leaderboard.length === 0 ? (
-              <p className="text-center font-mono text-muted-foreground py-6">Results not posted yet.</p>
-            ) : (
-              <Table className="font-mono">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Rank</TableHead>
-                    <TableHead>Player</TableHead>
-                    <TableHead className="text-center">Result</TableHead>
-                    <TableHead className="text-right">Kills</TableHead>
-                    <TableHead className="text-right">Points</TableHead>
-                    <TableHead className="text-right">Prize</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(leaderboard as any[]).map((entry: any) => (
-                    <TableRow key={entry.id} className={entry.placement === 1 ? "bg-secondary/5" : ""}>
-                      <TableCell className="font-bold">
-                        {entry.rank === 1 ? <Medal className="h-5 w-5 text-yellow-400" /> : entry.rank === 2 ? <Medal className="h-5 w-5 text-zinc-300" /> : entry.rank === 3 ? <Medal className="h-5 w-5 text-amber-600" /> : <span className="text-muted-foreground">#{entry.rank}</span>}
-                      </TableCell>
-                      <TableCell className="font-bold">{entry.user?.inGameName ?? "—"}</TableCell>
-                      <TableCell className="text-center">
-                        {entry.placement === 1 ? (
-                          <span className="text-xs font-mono font-bold text-yellow-400 bg-yellow-400/10 border border-yellow-400/30 px-2 py-0.5 rounded">🏆 BOOYAH!</span>
-                        ) : (
-                          <span className="text-xs font-mono text-muted-foreground">#{entry.placement}</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Skull className="h-3 w-3 text-destructive" />{entry.kills}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right font-bold text-primary">{entry.totalPoints ?? entry.points ?? 0}</TableCell>
-                      <TableCell className="text-right text-secondary font-bold">{(entry.prize ?? entry.prizeWon) > 0 ? `₹${entry.prize ?? entry.prizeWon}` : "—"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <CalendarClock className="h-4 w-4" aria-hidden /> Times are shown in your device timezone. <Users className="h-4 w-4" aria-hidden /> Need teammates? <Link href="/looking-for-team" className="text-primary-text underline">Find a team</Link>
+        <MapIcon className="hidden h-4 w-4" aria-hidden />
+      </p>
+      <ConfirmDialog request={confirm} pending={action.isPending} onClose={() => setConfirm(null)} />
     </div>
   );
 }

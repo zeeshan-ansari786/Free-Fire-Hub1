@@ -1,5 +1,9 @@
 export type CustomFetchOptions = RequestInit & {
   responseType?: "json" | "text" | "blob" | "auto";
+  /** Abort after this many ms (default 30000; 0 disables). */
+  timeoutMs?: number;
+  /** Sent as Idempotency-Key so retries of money/admin actions cannot double-apply. */
+  idempotencyKey?: string;
 };
 
 export type ErrorType<T = unknown> = ApiError<T>;
@@ -324,7 +328,7 @@ export async function customFetch<T = unknown>(
   options: CustomFetchOptions = {},
 ): Promise<T> {
   input = applyBaseUrl(input);
-  const { responseType = "auto", headers: headersInit, ...init } = options;
+  const { responseType = "auto", headers: headersInit, timeoutMs = 30000, idempotencyKey, ...init } = options;
 
   const method = resolveMethod(input, init.method);
 
@@ -355,9 +359,32 @@ export async function customFetch<T = unknown>(
     }
   }
 
+  if (idempotencyKey && !headers.has("idempotency-key")) headers.set("idempotency-key", idempotencyKey);
+  // CSRF double-submit: echo the readable csrf_token cookie on writes,
+  // fetching one first if the server has not issued it yet.
+  if (!["GET", "HEAD", "OPTIONS"].includes(method) && !headers.has("x-csrf-token") && typeof document !== "undefined") {
+    let csrf = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/)?.[1];
+    if (!csrf) {
+      try {
+        const tokenUrl = _baseUrl ? `${_baseUrl}/api/auth/csrf-token` : "/api/auth/csrf-token";
+        const tokenRes = await fetch(tokenUrl, { credentials: "include" });
+        if (tokenRes.ok) {
+          const body = (await tokenRes.json().catch(() => null)) as { csrfToken?: string } | null;
+          csrf = body?.csrfToken ?? document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/)?.[1];
+        }
+      } catch { /* origin check + SameSite still apply */ }
+    }
+    if (csrf) headers.set("x-csrf-token", decodeURIComponent(csrf));
+  }
   const requestInfo = { method, url: resolveUrl(input) };
-
-  const response = await fetch(input, { ...init, method, headers, credentials: "include" });
+  const controller = timeoutMs > 0 && !init.signal ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let response: Response;
+  try {
+    response = await fetch(input, { ...init, method, headers, credentials: "include", signal: init.signal ?? controller?.signal });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   if (!response.ok) {
     const errorData = await parseErrorBody(response, method);

@@ -47,3 +47,35 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Environment and secrets (keep the template)
+.env
+.env.*
+!.env.example
+
+# Runtime uploads and local data (keep placeholders)
+uploads/
+private-uploads/
+**/private-uploads/*
+**/public/uploads/*
+!**/public/uploads/.gitkeep
+*.dump
+*.sql.gz
+backups/
+
+# Logs, coverage, and test artifacts
+*.log
+logs/
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+blob-report/
+
+# Build and tool caches
+dist/
+.turbo/
+.vite/
+.cache/
+
+.test-dist/
