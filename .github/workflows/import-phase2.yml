@@ -1,0 +1,24 @@
+name: Import FREARENA Phase 2 source
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: frearena/phase-2-premium-redesign
+      - name: Extract Phase 2 source
+        run: |
+          unzip -o frearena-phase2-source-c3888be.zip
+          rm frearena-phase2-source-c3888be.zip
+          rm .github/workflows/import-phase2.yml
+      - name: Commit imported source
+        run: |
+          git config user.name "Zeeshan Ansari"
+          git config user.email "ansarizeeshan7708@gmail.com"
+          git add -A
+          git commit -m "FREARENA Phase 2 premium redesign"
+          git push origin HEAD:frearena/phase-2-premium-redesign
