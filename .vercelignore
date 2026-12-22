@@ -1,0 +1,9 @@
+.git
+.vercel
+node_modules
+coverage
+private-uploads
+**/private-uploads
+*.dump
+*.sql.gz
+backups

@@ -1,7 +1,8 @@
+// Local fallback only — never hotlink stock photos as if they were event art.
 export const DEFAULT_BANNERS: Record<string, string> = {
-  solo: "https://images.unsplash.com/photo-1616588589676-62b3bd4ff6d2?w=800&q=80&fit=crop&crop=center",
-  duo: "https://images.unsplash.com/photo-1511512578047-dfb367046420?w=800&q=80&fit=crop&crop=center",
-  squad: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=800&q=80&fit=crop&crop=center",
+  solo: "/opengraph.jpg",
+  duo: "/opengraph.jpg",
+  squad: "/opengraph.jpg",
 };
 
 export const MODE_GRADIENTS: Record<string, string> = {

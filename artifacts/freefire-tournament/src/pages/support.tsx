@@ -1,159 +1,162 @@
-import { useQuery } from "@tanstack/react-query";
-import { customFetch } from "@workspace/api-client-react";
-import { MessageCircle, Instagram, HeadphonesIcon, Clock, Shield, Zap, Loader2 } from "lucide-react";
+import { useState } from "react";
+import { Link } from "wouter";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { HeadphonesIcon, Instagram, MessageCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DisabledReason, ErrorState, LoadingState, SuccessNote } from "@/components/query-state";
+import { useAuth } from "@/hooks/use-auth";
+import { useToast } from "@/hooks/use-toast";
+import { createSupportTicket, fetchSupportConfig, isFeatureUnavailable } from "@/lib/api-extras";
+import { errorMessage } from "@/lib/product";
 
-type SupportConfig = { instagram: string; whatsapp: string };
-
-function useSupportConfig() {
-  return useQuery({
-    queryKey: ["support-config"],
-    queryFn: () => customFetch<SupportConfig>("/api/support-config", { method: "GET" }),
-    staleTime: 60_000,
-  });
-}
+const FAQS: Array<[string, string]> = [
+  ["When do I get the room ID and password?", "For verified/free registrations, room details appear on the tournament page and in My Matches 15 minutes before start, and stay visible until 30 minutes after start. They are never shown to unregistered players."],
+  ["My deposit is pending. What should I do?", "Keep your UPI receipt and UTR. Deposits are credited after admin verification. If it stays pending, contact support with the amount, date and UTR — never share your UPI PIN or OTP."],
+  ["Can I cancel a registration?", "Use Cancel registration on the tournament page or My Matches before the tournament starts, when cancellation is available. Any entry-fee refund follows that tournament's refund policy."],
+  ["What if my UID was wrong?", "Contact support before the room opens with your registered UID, correct UID and IGN. Joining with an unregistered UID can lead to removal."],
+  ["How are points calculated?", "Placement points are 12/8/6/4/2/1 for 1st/2nd/3rd/4th–6th/7th–10th/11th–15th, plus 1 point per kill. The breakdown is shown with final results."],
+  ["How do I dispute a result?", "Open the tournament page and use Report a problem / dispute with UIDs and evidence links, or raise a ticket below. Include screenshots or video where possible."],
+];
 
 export default function Support() {
-  const { data, isLoading } = useSupportConfig();
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const config = useQuery({ queryKey: ["support-config"], queryFn: fetchSupportConfig, staleTime: 60_000, retry: false });
+  const [category, setCategory] = useState("tournament");
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [ticketDone, setTicketDone] = useState<string | null>(null);
 
-  const instagram = data?.instagram ?? "Sufi33k";
-  const whatsapp = data?.whatsapp ?? "917777915823";
+  const instagram = config.data?.instagram?.trim().replace(/^@/, "") || null;
+  const whatsapp = config.data?.whatsapp?.replace(/\D/g, "") || null;
+  const validInstagram = instagram && /^[a-zA-Z0-9._]{1,30}$/.test(instagram) ? instagram : null;
+  const validWhatsapp = whatsapp && /^\d{10,15}$/.test(whatsapp) ? whatsapp : null;
 
-  const whatsappUrl = `https://wa.me/${whatsapp}?text=Hi%2C%20I%20need%20help%20with%20FF%20Arena.`;
-  const instagramUrl = `https://instagram.com/${instagram}`;
+  const ticket = useMutation({
+    mutationFn: () => createSupportTicket({ category, subject: subject.trim(), message: message.trim() }),
+    onSuccess: (data) => {
+      setTicketDone(data.ticketId ? `Ticket #${data.ticketId} created. Keep this number for follow-up.` : "Your support request was submitted.");
+      setSubject(""); setMessage("");
+    },
+    onError: (err) => toast({
+      title: "Ticket could not be created",
+      description: isFeatureUnavailable(err)
+        ? "Support tickets are not available yet. Use a configured contact channel above, if shown."
+        : errorMessage(err),
+      variant: "destructive",
+    }),
+  });
 
   return (
-    <div className="max-w-2xl mx-auto space-y-10 py-4">
-
-      {/* Header */}
-      <div className="text-center space-y-3">
-        <div className="flex justify-center">
-          <div className="p-4 rounded-2xl bg-primary/10 border border-primary/30 shadow-[0_0_30px_rgba(0,245,255,0.15)]">
-            <HeadphonesIcon className="h-10 w-10 text-primary drop-shadow-[0_0_8px_rgba(0,245,255,0.8)]" />
-          </div>
-        </div>
-        <h1 className="font-display text-4xl font-bold uppercase tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-primary to-secondary">
-          Customer Support
-        </h1>
-        <p className="text-muted-foreground font-mono text-sm">
-          We're here to help you — anytime.
-        </p>
+    <div className="mx-auto max-w-3xl space-y-10 pb-12">
+      <div className="space-y-3 text-center">
+        <HeadphonesIcon className="mx-auto h-10 w-10 text-primary-text" aria-hidden />
+        <h1 className="font-display text-4xl font-bold font-bold">Support</h1>
+        <p className="text-muted-foreground">Tournament, room, wallet and account help. Include your username, UID and tournament name so support can find your case fast.</p>
+        <p className="font-mono text-sm text-yellow-300">Support will never ask for your password, OTP or UPI PIN.</p>
       </div>
 
-      {/* Support description */}
-      <div className="bg-card/60 border border-primary/20 rounded-2xl p-6 text-center space-y-2 backdrop-blur shadow-[0_0_20px_rgba(0,245,255,0.05)]">
-        <p className="text-foreground/90 font-mono text-sm leading-relaxed">
-          Need help? Our support team is always ready to assist you.
-          Whether it's tournament issues, payments, or account queries,
-          feel free to contact us anytime.
-        </p>
-        <p className="text-muted-foreground font-mono text-sm leading-relaxed">
-          We aim to provide fast, reliable, and friendly support to ensure
-          the best experience for all our players.
-        </p>
-      </div>
+      <section aria-labelledby="contact-heading" className="space-y-4">
+        <h2 id="contact-heading" className="font-display text-xl font-bold font-bold">Contact channels</h2>
+        {config.isLoading ? <LoadingState label="Loading contact channels…" />
+          : config.isError ? (
+            <div className="space-y-3">
+              <ErrorState error={config.error} title="Contact channels unavailable" onRetry={() => config.refetch()} retrying={config.isFetching} />
+              <DisabledReason>Contact details could not be verified, so no WhatsApp or Instagram link is shown. Do not trust contact details from screenshots or third parties.</DisabledReason>
+            </div>
+          ) : !validWhatsapp && !validInstagram ? (
+            <DisabledReason>No support contact channel is configured yet. Use the help topics below, and check back later.</DisabledReason>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {validWhatsapp && (
+                <a href={`https://wa.me/${validWhatsapp}?text=${encodeURIComponent("Hi, I need help with FREARENA.")}`}
+                  target="_blank" rel="noopener noreferrer"
+                  className="flex min-h-11 items-center gap-4 rounded-xl border border-border bg-card/60 p-5 transition-colors hover:border-success/60">
+                  <MessageCircle className="h-8 w-8 shrink-0 text-success" aria-hidden />
+                  <span><span className="block font-display text-lg font-bold font-bold">WhatsApp</span>
+                  <span className="block font-mono text-sm text-muted-foreground">+{validWhatsapp}</span></span>
+                </a>
+              )}
+              {validInstagram && (
+                <a href={`https://instagram.com/${validInstagram}`} target="_blank" rel="noopener noreferrer"
+                  className="flex min-h-11 items-center gap-4 rounded-xl border border-border bg-card/60 p-5 transition-colors hover:border-primary/60">
+                  <Instagram className="h-8 w-8 shrink-0 text-primary-text" aria-hidden />
+                  <span><span className="block font-display text-lg font-bold font-bold">Instagram</span>
+                  <span className="block font-mono text-sm text-muted-foreground">@{validInstagram}</span></span>
+                </a>
+              )}
+            </div>
+          )}
+      </section>
 
-      {/* Contact options */}
-      <div className="space-y-4">
-        <h2 className="font-display text-sm uppercase tracking-widest text-muted-foreground text-center">
-          Reach Us On
-        </h2>
+      <section aria-labelledby="ticket-heading">
+        <Card className="border-primary/20 bg-card/60">
+          <CardHeader><CardTitle id="ticket-heading" className="font-display text-lg font-bold">Raise a support ticket</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            {ticketDone && <SuccessNote>{ticketDone}</SuccessNote>}
+            {!user ? (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">Log in so the ticket is linked to your account, wallet and registrations.</p>
+                <Button asChild className="min-h-11"><Link href={`/login?returnTo=${encodeURIComponent("/support")}`}>Log in to raise a ticket</Link></Button>
+              </div>
+            ) : (
+              <form className="space-y-4" onSubmit={e => {
+                e.preventDefault();
+                if (subject.trim().length < 4) { toast({ title: "Add a short subject", variant: "destructive" }); return; }
+                if (message.trim().length < 10) { toast({ title: "Describe the issue in a little more detail", variant: "destructive" }); return; }
+                ticket.mutate();
+              }}>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="ticket-category">Category</Label>
+                    <Select value={category} onValueChange={setCategory}>
+                      <SelectTrigger id="ticket-category" className="min-h-11"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="tournament">Tournament / room</SelectItem>
+                        <SelectItem value="payment">Wallet / payment</SelectItem>
+                        <SelectItem value="account">Account</SelectItem>
+                        <SelectItem value="dispute">Result dispute</SelectItem>
+                        <SelectItem value="general">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="ticket-subject">Subject</Label>
+                    <Input id="ticket-subject" value={subject} onChange={e => setSubject(e.target.value)} maxLength={120} placeholder="e.g. Deposit pending, UTR 123…" className="min-h-11" />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="ticket-message">Details</Label>
+                  <textarea id="ticket-message" value={message} onChange={e => setMessage(e.target.value)} rows={5} maxLength={2000}
+                    className="w-full rounded-md border border-input bg-background/50 px-3 py-2 text-sm"
+                    placeholder="Username, UID, tournament, amount/UTR if payment-related, and what happened. Evidence links welcome." />
+                </div>
+                <Button type="submit" disabled={ticket.isPending} className="min-h-11">{ticket.isPending ? "Submitting…" : "Submit ticket"}</Button>
+              </form>
+            )}
+          </CardContent>
+        </Card>
+      </section>
 
-        {isLoading ? (
-          <div className="flex items-center justify-center py-10 gap-2 text-muted-foreground font-mono text-sm">
-            <Loader2 className="h-5 w-5 animate-spin" /> Loading contact info...
-          </div>
-        ) : (
-          <>
-            {/* WhatsApp */}
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex items-center gap-5 p-5 rounded-2xl border border-[#25D366]/30 bg-[#25D366]/5 hover:bg-[#25D366]/10 hover:border-[#25D366]/60 transition-all shadow-[0_0_10px_rgba(37,211,102,0.05)] hover:shadow-[0_0_20px_rgba(37,211,102,0.2)] cursor-pointer"
-            >
-              <div className="flex items-center justify-center w-14 h-14 rounded-xl bg-[#25D366]/15 border border-[#25D366]/30 shrink-0 group-hover:scale-105 transition-transform">
-                <MessageCircle className="h-7 w-7 text-[#25D366] drop-shadow-[0_0_6px_rgba(37,211,102,0.8)]" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-display font-bold text-lg uppercase tracking-wider text-[#25D366]">
-                  Chat on WhatsApp
-                </p>
-                <p className="text-muted-foreground font-mono text-xs mt-0.5">
-                  +{whatsapp} · Fastest response
-                </p>
-              </div>
-              <div className="shrink-0 opacity-60 group-hover:opacity-100 group-hover:translate-x-1 transition-all">
-                <svg className="w-5 h-5 text-[#25D366]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
-              </div>
-            </a>
-
-            {/* Instagram */}
-            <a
-              href={instagramUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex items-center gap-5 p-5 rounded-2xl border border-[#E1306C]/30 bg-[#E1306C]/5 hover:bg-[#E1306C]/10 hover:border-[#E1306C]/60 transition-all shadow-[0_0_10px_rgba(225,48,108,0.05)] hover:shadow-[0_0_20px_rgba(225,48,108,0.2)] cursor-pointer"
-            >
-              <div className="flex items-center justify-center w-14 h-14 rounded-xl bg-gradient-to-br from-[#833AB4]/20 via-[#E1306C]/20 to-[#F77737]/20 border border-[#E1306C]/30 shrink-0 group-hover:scale-105 transition-transform">
-                <Instagram className="h-7 w-7 text-[#E1306C] drop-shadow-[0_0_6px_rgba(225,48,108,0.8)]" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-display font-bold text-lg uppercase tracking-wider text-[#E1306C]">
-                  Contact on Instagram
-                </p>
-                <p className="text-muted-foreground font-mono text-xs mt-0.5">
-                  @{instagram} · DM us anytime
-                </p>
-              </div>
-              <div className="shrink-0 opacity-60 group-hover:opacity-100 group-hover:translate-x-1 transition-all">
-                <svg className="w-5 h-5 text-[#E1306C]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
-              </div>
-            </a>
-          </>
-        )}
-      </div>
-
-      {/* Trust badges */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="flex flex-col items-center gap-2 p-4 rounded-xl bg-card/40 border border-primary/10 text-center">
-          <Zap className="h-5 w-5 text-primary" />
-          <p className="text-xs font-mono text-muted-foreground uppercase tracking-wide">Fast Response</p>
-        </div>
-        <div className="flex flex-col items-center gap-2 p-4 rounded-xl bg-card/40 border border-primary/10 text-center">
-          <Clock className="h-5 w-5 text-secondary" />
-          <p className="text-xs font-mono text-muted-foreground uppercase tracking-wide">24/7 Available</p>
-        </div>
-        <div className="flex flex-col items-center gap-2 p-4 rounded-xl bg-card/40 border border-primary/10 text-center">
-          <Shield className="h-5 w-5 text-primary" />
-          <p className="text-xs font-mono text-muted-foreground uppercase tracking-wide">Trusted Support</p>
-        </div>
-      </div>
-
-      {/* Topics we help with */}
-      <div className="bg-card/40 border border-border/40 rounded-2xl p-5 space-y-3">
-        <h3 className="font-display text-sm uppercase tracking-widest text-muted-foreground">
-          We can help with
-        </h3>
-        <ul className="space-y-2">
-          {[
-            "Tournament registration & room code issues",
-            "Wallet deposits, withdrawals & payment queries",
-            "Account verification & profile problems",
-            "Match results & leaderboard disputes",
-            "General questions & feedback",
-          ].map((item) => (
-            <li key={item} className="flex items-center gap-2 font-mono text-sm text-foreground/80">
-              <span className="text-primary">›</span>
-              {item}
-            </li>
+      <section aria-labelledby="faq-heading" className="space-y-4">
+        <h2 id="faq-heading" className="font-display text-xl font-bold font-bold">Common questions</h2>
+        <div className="space-y-3">
+          {FAQS.map(([q, a]) => (
+            <details key={q} className="rounded-xl border border-border/60 bg-card/50 px-5 py-4">
+              <summary className="flex min-h-11 cursor-pointer items-center font-display font-bold tracking-wide">{q}</summary>
+              <p className="pb-2 pt-1 text-sm text-muted-foreground">{a}</p>
+            </details>
           ))}
-        </ul>
-      </div>
-
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Looking for a squad? <Link href="/looking-for-team" className="text-primary-text underline">Open looking-for-team</Link>.
+          Account details wrong? <Link href="/account" className="text-primary-text underline">Open account settings</Link>.
+        </p>
+      </section>
     </div>
   );
 }

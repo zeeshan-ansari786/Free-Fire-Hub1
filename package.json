@@ -5,11 +5,29 @@
   "scripts": {
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "typecheck:libs": "tsc --build",
-    "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
+    "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck",
+    "dev": "bash -c 'trap \"kill 0\" EXIT; PORT=8080 pnpm --filter @workspace/api-server run dev & PORT=5000 API_PROXY_TARGET=http://127.0.0.1:8080 pnpm --filter @workspace/freefire-tournament run dev & wait'",
+    "dev:api": "PORT=8080 pnpm --filter @workspace/api-server run dev",
+    "dev:web": "PORT=5000 API_PROXY_TARGET=http://127.0.0.1:8080 pnpm --filter @workspace/freefire-tournament run dev",
+    "test": "node -e \"const fs=require('fs'),cp=require('child_process');const dirs=['artifacts','lib','scripts'];let found=false;for(const d of dirs){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=d+'/'+e.name+'/package.json';if(e.isDirectory()&&fs.existsSync(p)&&JSON.parse(fs.readFileSync(p)).scripts?.test)found=true;}}if(!found){console.error('No workspace test scripts exist yet (BE-023/FE-P2-15). Add tests, then this command will run them.');process.exit(1);}cp.execSync('pnpm -r --if-present run test',{stdio:'inherit'});\"",
+    "lint": "node -e \"const fs=require('fs'),cp=require('child_process');let found=false;for(const d of ['artifacts','lib','scripts']){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=d+'/'+e.name+'/package.json';if(e.isDirectory()&&fs.existsSync(p)&&JSON.parse(fs.readFileSync(p)).scripts?.lint)found=true;}}if(found){cp.execSync('pnpm -r --if-present run lint',{stdio:'inherit'});}else{console.log('No workspace lint scripts yet; running format check instead.');cp.execSync('pnpm run format:check',{stdio:'inherit'});}\"",
+    "format": "prettier --write \"docs/project/**/*.md\" README.md package.json \".github/**/*.yml\" \"docker-compose*.yml\"",
+    "format:check": "prettier --check \"docs/project/**/*.md\" README.md package.json \".github/**/*.yml\" \"docker-compose*.yml\"",
+    "db:migrate": "node -e \"const fs=require('fs'),cp=require('child_process');const p='lib/db/package.json';if(!JSON.parse(fs.readFileSync(p)).scripts?.migrate){console.error('No db:migrate script in @workspace/db yet (BE-016). Versioned migrations must be added before this can run.');process.exit(1);}cp.execSync('pnpm --filter @workspace/db run migrate',{stdio:'inherit'});\"",
+    "db:seed": "node -e \"const fs=require('fs'),cp=require('child_process');const pkgs=['lib/db/package.json','artifacts/api-server/package.json','scripts/package.json'];const hit=pkgs.find(p=>fs.existsSync(p)&&JSON.parse(fs.readFileSync(p)).scripts?.seed);if(!hit){console.error('No seed script exists yet. Test accounts must be seeded from SEED_* env vars; see .env.example.');process.exit(1);}cp.execSync('pnpm --filter '+JSON.parse(fs.readFileSync(hit)).name+' run seed',{stdio:'inherit'});\"",
+    "build:render": "pnpm --filter @workspace/freefire-tournament run build && pnpm --filter @workspace/api-server run build",
+    "start:render": "pnpm --filter @workspace/db run migrate && pnpm --filter @workspace/db run seed && pnpm --filter @workspace/db run seed:staging && node --enable-source-maps artifacts/api-server/dist/index.mjs",
+    "build:vercel": "pnpm --filter @workspace/freefire-tournament run build && pnpm --filter @workspace/api-server run build",
+    "setup:vercel-db": "node scripts/setup-vercel-db.mjs"
   },
   "private": true,
   "devDependencies": {
     "typescript": "~5.9.2",
     "prettier": "^3.8.1"
+  },
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=10"
   }
 }

@@ -1,130 +1,100 @@
-import { useParams, useLocation } from "wouter";
+import { Link, useParams } from "wouter";
 import { useGetPlayerProfile, getGetPlayerProfileQueryKey } from "@workspace/api-client-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { User, Trophy, Target, IndianRupee, Gamepad2, Award } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Award, Settings, User } from "lucide-react";
+import { EmptyState, ErrorState, LoadingState } from "@/components/query-state";
+import { formatMoney } from "@/lib/product";
 
 export default function Profile() {
   const { userId: urlUserId } = useParams<{ userId?: string }>();
-  const { user: currentUser } = useAuth();
-  const [, setLocation] = useLocation();
+  const { user: currentUser, isLoading: authLoading } = useAuth();
+  const parsed = urlUserId ? Number.parseInt(urlUserId, 10) : currentUser?.id;
+  const targetId = parsed != null && Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
 
-  // If no param, assume we want my profile. If no param and not logged in, redirect.
-  const targetId = urlUserId ? parseInt(urlUserId, 10) : currentUser?.id;
+  const query = useGetPlayerProfile(targetId as number, {
+    query: { enabled: !!targetId, queryKey: getGetPlayerProfileQueryKey(targetId as number) },
+  });
 
-  if (!urlUserId && !currentUser) {
-    setLocation("/login");
-    return null;
-  }
+  if (!urlUserId && authLoading) return <LoadingState label="Loading your profile…" />;
+  if (urlUserId && !targetId) return <ErrorState error={{ status: 404 }} title="Profile not found" />;
+  if (query.isLoading) return <LoadingState label="Loading profile…" />;
+  if (query.isError) return <ErrorState error={query.error} title="Profile could not be loaded" onRetry={() => query.refetch()} retrying={query.isFetching} />;
+  if (!query.data) return <ErrorState error={{ status: 404 }} title="Profile not found" />;
 
-  const { data: profile, isLoading } = useGetPlayerProfile(
-    targetId as number,
-    { query: { enabled: !!targetId, queryKey: getGetPlayerProfileQueryKey(targetId as number) } }
-  );
-
-  if (isLoading) {
-    return <div className="h-96 w-full animate-pulse bg-card rounded-xl border border-border" />;
-  }
-
-  if (!profile) return <div className="text-center font-mono py-20">Profile not found.</div>;
-
+  const profile = query.data as typeof query.data & { winRate?: number | null };
   const user = profile.user;
   const isMe = currentUser?.id === user.id;
+  const stats: Array<[string, string]> = [
+    ["Global rank", profile.globalRank ? `#${profile.globalRank}` : "Unranked"],
+    ["Total kills", String(profile.totalKills ?? 0)],
+    ["Matches", String(profile.matchesPlayed ?? 0)],
+    ["Earnings", formatMoney(profile.totalEarnings)],
+    ...(profile.winRate != null ? [["Win rate", `${Math.round(profile.winRate * (profile.winRate <= 1 ? 100 : 1))}%`] as [string, string]] : []),
+  ];
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-12">
-      {/* Profile Header */}
-      <div className="relative pt-24 pb-8 px-8 bg-card rounded-xl border border-border/50 overflow-hidden flex flex-col items-center text-center">
-        <div className="absolute inset-0 z-0 bg-gradient-to-b from-primary/10 to-transparent" />
-        
-        <div className="relative z-10 -mt-24 mb-4">
-          <div className="h-32 w-32 rounded-full bg-background border-4 border-primary shadow-[0_0_20px_rgba(0,245,255,0.4)] flex items-center justify-center overflow-hidden">
-            <User className="h-16 w-16 text-primary" />
-          </div>
+    <div className="mx-auto max-w-4xl space-y-8 pb-12">
+      <div className="flex flex-col items-center rounded-xl border border-border/50 bg-card px-4 py-10 text-center sm:px-8">
+        <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full border-4 border-primary bg-background sm:h-28 sm:w-28">
+          <User className="h-12 w-12 text-primary-text" aria-hidden />
         </div>
-        
-        <div className="relative z-10 space-y-2">
-          <h1 className="text-4xl font-black uppercase font-display tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-white to-white/70">
-            {user.inGameName}
-          </h1>
-          <div className="flex gap-2 justify-center font-mono text-sm text-muted-foreground">
-            <span className="bg-background/50 px-3 py-1 rounded border border-border/50">UID: {user.freeFireUid}</span>
-            {isMe && <span className="bg-background/50 px-3 py-1 rounded border border-border/50">User: {user.username}</span>}
-          </div>
+        <h1 className="max-w-full break-words font-display text-3xl font-black font-bold sm:text-4xl">{user.inGameName}</h1>
+        <div className="mt-3 flex flex-wrap justify-center gap-2 font-mono text-sm text-muted-foreground">
+          <span className="break-all rounded border border-border/50 bg-background/50 px-3 py-1">UID: {user.freeFireUid}</span>
+          {isMe && <span className="break-all rounded border border-border/50 bg-background/50 px-3 py-1">@{user.username}</span>}
         </div>
+        {isMe && (
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <Button asChild variant="outline" className="min-h-11"><Link href="/account"><Settings className="mr-2 h-4 w-4" aria-hidden /> Account settings</Link></Button>
+            <Button asChild variant="outline" className="min-h-11"><Link href="/my-matches">My matches</Link></Button>
+            <Button asChild variant="outline" className="min-h-11"><Link href="/wallet">Wallet</Link></Button>
+          </div>
+        )}
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card className="bg-card/50 backdrop-blur border-border/50 border-b-2 border-b-secondary hover:-translate-y-1 transition-transform">
-          <CardContent className="p-6 text-center space-y-2">
-            <Trophy className="h-8 w-8 text-secondary mx-auto opacity-80" />
-            <p className="text-xs text-muted-foreground font-mono uppercase tracking-widest">Global Rank</p>
-            <p className="text-3xl font-bold font-display text-white">#{profile.globalRank || '-'}</p>
-          </CardContent>
-        </Card>
-        
-        <Card className="bg-card/50 backdrop-blur border-border/50 border-b-2 border-b-primary hover:-translate-y-1 transition-transform">
-          <CardContent className="p-6 text-center space-y-2">
-            <Target className="h-8 w-8 text-primary mx-auto opacity-80" />
-            <p className="text-xs text-muted-foreground font-mono uppercase tracking-widest">Total Kills</p>
-            <p className="text-3xl font-bold font-display text-white">{profile.totalKills}</p>
-          </CardContent>
-        </Card>
+      <section aria-label="Player statistics" className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        {stats.map(([label, value]) => (
+          <Card key={label} className="border-border/50 bg-card/50">
+            <CardContent className="space-y-1 p-5 text-center">
+              <p className="font-mono text-xs font-bold text-muted-foreground">{label}</p>
+              <p className="break-words font-display text-2xl font-bold sm:text-3xl">{value}</p>
+            </CardContent>
+          </Card>
+        ))}
+      </section>
 
-        <Card className="bg-card/50 backdrop-blur border-border/50 border-b-2 border-b-white/50 hover:-translate-y-1 transition-transform">
-          <CardContent className="p-6 text-center space-y-2">
-            <Gamepad2 className="h-8 w-8 text-white mx-auto opacity-80" />
-            <p className="text-xs text-muted-foreground font-mono uppercase tracking-widest">Matches</p>
-            <p className="text-3xl font-bold font-display text-white">{profile.matchesPlayed}</p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card/50 backdrop-blur border-border/50 border-b-2 border-b-secondary hover:-translate-y-1 transition-transform neon-border-green">
-          <CardContent className="p-6 text-center space-y-2">
-            <IndianRupee className="h-8 w-8 text-secondary mx-auto opacity-80" />
-            <p className="text-xs text-muted-foreground font-mono uppercase tracking-widest">Earnings</p>
-            <p className="text-3xl font-bold font-display text-secondary">₹{profile.totalEarnings}</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Recent Tournaments */}
-      <Card className="bg-card/50 backdrop-blur border-border/50">
+      <Card className="border-border/50 bg-card/50">
         <CardHeader>
-          <CardTitle className="font-display uppercase tracking-wider text-xl flex items-center gap-2">
-            <Award className="h-5 w-5 text-primary" /> Tournament History
+          <CardTitle className="flex items-center gap-2 font-display text-xl font-bold">
+            <Award className="h-5 w-5 text-primary-text" aria-hidden /> Tournament history
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {profile.recentTournaments?.length === 0 ? (
-            <p className="text-center text-muted-foreground font-mono py-8">No recent matches played.</p>
+          {!profile.recentTournaments?.length ? (
+            <EmptyState title="No tournament results yet" description={isMe ? "Register for a tournament and your published results will appear here." : "This player has no published tournament results yet."}
+              action={isMe ? <Button asChild className="min-h-11"><Link href="/tournaments">Browse tournaments</Link></Button> : undefined} />
           ) : (
-            <div className="space-y-4">
-              {profile.recentTournaments?.map((entry) => (
-                <div key={entry.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-background/50 rounded border border-border/50 hover:border-primary/30 transition-colors gap-4">
-                  <div>
-                    <h4 className="font-display font-bold uppercase tracking-wider text-lg">Tournament #{entry.tournamentId}</h4>
-                    <p className="text-xs font-mono text-muted-foreground mt-1">Placement: {entry.placement} • Points: {entry.totalPoints}</p>
-                  </div>
-                  
-                  <div className="flex gap-6 font-mono text-sm">
-                    <div className="text-center">
-                      <p className="text-muted-foreground uppercase text-[10px]">Rank</p>
-                      <p className="font-bold text-white">#{entry.rank}</p>
-                    </div>
-                    <div className="text-center">
-                      <p className="text-muted-foreground uppercase text-[10px]">Kills</p>
-                      <p className="font-bold text-primary">{entry.kills}</p>
-                    </div>
-                    <div className="text-center">
-                      <p className="text-muted-foreground uppercase text-[10px]">Prize</p>
-                      <p className="font-bold text-secondary">₹{entry.prize}</p>
-                    </div>
-                  </div>
-                </div>
+            <ul className="space-y-3">
+              {profile.recentTournaments.map(entry => (
+                <li key={entry.id}>
+                  <Link href={`/tournaments/${entry.tournamentId}`}
+                    className="flex flex-col justify-between gap-3 rounded border border-border/50 bg-background/50 p-4 transition-colors hover:border-primary/40 sm:flex-row sm:items-center"
+                    aria-label={`Tournament ${entry.tournamentId}, rank ${entry.rank}, ${entry.kills} kills`}>
+                    <span>
+                      <span className="block font-display text-lg font-bold font-bold">Tournament #{entry.tournamentId}</span>
+                      <span className="mt-1 block font-mono text-xs text-muted-foreground">Placement #{entry.placement} · {entry.totalPoints} points</span>
+                    </span>
+                    <span className="flex gap-6 font-mono text-sm">
+                      <span className="text-center"><span className="block text-[11px] uppercase text-muted-foreground">Rank</span><strong>#{entry.rank}</strong></span>
+                      <span className="text-center"><span className="block text-[11px] uppercase text-muted-foreground">Kills</span><strong className="text-primary-text">{entry.kills}</strong></span>
+                      <span className="text-center"><span className="block text-[11px] uppercase text-muted-foreground">Prize</span><strong className="text-success">{entry.prize > 0 ? formatMoney(entry.prize) : "—"}</strong></span>
+                    </span>
+                  </Link>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </CardContent>
       </Card>

@@ -1,286 +1,156 @@
-import { useState, useEffect } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { useGetTournaments, useGetGlobalLeaderboard, getGetTournamentsQueryKey, getGetGlobalLeaderboardQueryKey } from "@workspace/api-client-react";
-import { customFetch } from "@workspace/api-client-react";
+import { useGetTournaments, useGetGlobalLeaderboard, getGetTournamentsQueryKey, getGetGlobalLeaderboardQueryKey, customFetch } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Trophy, Users, Zap, IndianRupee, ArrowRight, Activity, Medal, Swords, Crosshair, Flame, Map, Timer } from "lucide-react";
-import { format, differenceInSeconds } from "date-fns";
-import { motion } from "framer-motion";
-import { getDefaultBanner } from "@/lib/tournament-defaults";
-
-function TournamentCountdown({ startDateTime }: { startDateTime: string }) {
-  const [timeLeft, setTimeLeft] = useState<{ d: number; h: number; m: number; s: number } | null>(null);
-  useEffect(() => {
-    const compute = () => {
-      const diff = differenceInSeconds(new Date(startDateTime), new Date());
-      if (diff <= 0) return null;
-      return { d: Math.floor(diff / 86400), h: Math.floor((diff % 86400) / 3600), m: Math.floor((diff % 3600) / 60), s: diff % 60 };
-    };
-    setTimeLeft(compute());
-    const interval = setInterval(() => setTimeLeft(compute()), 1000);
-    return () => clearInterval(interval);
-  }, [startDateTime]);
-  if (!timeLeft) return <span className="flex items-center gap-1 text-destructive font-bold"><Timer className="h-3 w-3" /> Starting Now!</span>;
-  if (timeLeft.d > 0) return <span className="flex items-center gap-1 text-primary font-mono font-bold"><Timer className="h-3 w-3" />{timeLeft.d}d {String(timeLeft.h).padStart(2,"0")}h {String(timeLeft.m).padStart(2,"0")}m</span>;
-  return <span className="flex items-center gap-1 font-mono font-bold text-yellow-400 animate-pulse"><Timer className="h-3 w-3" />{String(timeLeft.h).padStart(2,"0")}:{String(timeLeft.m).padStart(2,"0")}:{String(timeLeft.s).padStart(2,"0")}</span>;
-}
+import { Trophy, Users, ArrowRight, Crosshair, ShieldCheck, Timer, ListOrdered } from "lucide-react";
+import TournamentCard from "@/components/tournament-card";
+import { EmptyState, ErrorState } from "@/components/query-state";
+import { formatMoney } from "@/lib/product";
 
 export default function Home() {
-  const { data: tournamentsData, isLoading: isLoadingTournaments } = useGetTournaments(
-    { status: "upcoming", limit: 3 },
-    { query: { queryKey: getGetTournamentsQueryKey({ status: "upcoming", limit: 3 }), refetchInterval: 30_000 } }
+  const tournaments = useGetTournaments(
+    { status: "upcoming", limit: 6 },
+    { query: { queryKey: getGetTournamentsQueryKey({ status: "upcoming", limit: 6 }), refetchInterval: 60_000 } }
   );
-
-  const { data: leaderboardData, isLoading: isLoadingLeaderboard } = useGetGlobalLeaderboard(
+  const leaderboard = useGetGlobalLeaderboard(
     { limit: 3 },
     { query: { queryKey: getGetGlobalLeaderboardQueryKey({ limit: 3 }) } }
   );
-
-  const { data: statsData } = useQuery<{ totalPlayers: number; topKiller: { userId: number; totalKills: number; user: { inGameName: string; freeFireUid: string } } | null }>({
+  const stats = useQuery<{ totalPlayers: number; topKiller: { userId: number; totalKills: number; user: { inGameName: string; freeFireUid: string } } | null }>({
     queryKey: ["leaderboard-stats"],
     queryFn: () => customFetch("/api/leaderboard/stats"),
     staleTime: 60_000,
   });
 
   return (
-    <div className="space-y-16 pb-12">
-      {/* Hero Section */}
-      <section className="relative -mx-4 px-4 sm:-mx-8 sm:px-8 py-24 lg:py-32 overflow-hidden flex flex-col items-center justify-center text-center">
-        <div className="absolute inset-0 z-0 opacity-20 bg-[url('https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=2070')] bg-cover bg-center mix-blend-luminosity" />
-        <div className="absolute inset-0 bg-gradient-to-b from-background/10 via-background/80 to-background z-0" />
-        
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="relative z-10 max-w-4xl mx-auto space-y-8"
-        >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-primary/30 bg-primary/10 text-primary font-mono text-sm font-semibold uppercase tracking-wider mb-4 neon-border">
-            <Activity className="h-4 w-4 animate-pulse" />
-            Live Platform
+    <div className="space-y-12 pb-12">
+      <section className="relative overflow-hidden rounded-[2rem] border border-border bg-card px-5 py-10 shadow-[0_24px_70px_rgba(0,0,0,0.35)] sm:px-8 lg:px-12 lg:py-14">
+        <div className="arena-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden />
+        <div className="pointer-events-none absolute -right-24 -top-32 h-80 w-80 rounded-full bg-primary/25 blur-3xl" aria-hidden />
+        <div className="relative grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr]">
+          <div className="space-y-6">
+            <p className="eyebrow inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5"><span className="live-dot" aria-hidden /> Custom rooms · Transparent points</p>
+            <h1 className="font-display text-4xl font-black leading-[0.98] tracking-tight sm:text-6xl">Your next room is<br /><span className="text-primary-text">ready when you are.</span></h1>
+            <p className="max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg">Discover Free Fire tournaments with the format, map, slots, entry and points rules visible before you register. Room credentials stay locked until the release window.</p>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Button asChild size="lg" className="min-h-12 w-full font-bold sm:w-auto"><Link href="/tournaments">Browse tournaments <ArrowRight className="ml-2 h-5 w-5" aria-hidden /></Link></Button>
+              <Button asChild size="lg" variant="outline" className="min-h-12 w-full font-bold sm:w-auto"><Link href="/looking-for-team">Find teammates</Link></Button>
+            </div>
+            <ul className="grid gap-3 text-sm sm:grid-cols-3">
+              <li className="rounded-2xl border border-border bg-background/45 p-4"><ShieldCheck className="mb-2 h-5 w-5 text-success" aria-hidden /><strong className="block">Clear before entry</strong><span className="text-muted-foreground">Prize, per-kill and payout status on every listing.</span></li>
+              <li className="rounded-2xl border border-border bg-background/45 p-4"><Timer className="mb-2 h-5 w-5 text-primary-text" aria-hidden /><strong className="block">Timed room release</strong><span className="text-muted-foreground">Credentials only for registered players, at the right time.</span></li>
+              <li className="rounded-2xl border border-border bg-background/45 p-4"><ListOrdered className="mb-2 h-5 w-5 text-success" aria-hidden /><strong className="block">Open points table</strong><span className="text-muted-foreground">Placement and kill points published with results.</span></li>
+            </ul>
           </div>
-          
-          <h1 className="text-5xl md:text-7xl font-black uppercase tracking-tighter font-display leading-none">
-            Dominate The <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary via-secondary to-primary drop-shadow-[0_0_15px_rgba(0,245,255,0.4)]">
-              Battleground
-            </span>
-          </h1>
-          
-          <p className="text-lg md:text-xl text-muted-foreground font-mono max-w-2xl mx-auto leading-relaxed">
-            India's most intense Free Fire tournament platform. Compete in daily matches, rank up globally, and win massive prize pools.
-          </p>
-          
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
-            <Link href="/tournaments">
-              <Button size="lg" className="w-full sm:w-auto bg-primary hover:bg-primary/90 text-primary-foreground font-bold uppercase tracking-widest clip-path-slant h-14 px-8 shadow-[0_0_20px_rgba(0,245,255,0.5)]">
-                Join The Battle <ArrowRight className="ml-2 h-5 w-5" />
-              </Button>
-            </Link>
-            <Link href="/leaderboard">
-              <Button size="lg" variant="outline" className="w-full sm:w-auto border-primary/50 text-primary hover:bg-primary/10 font-bold uppercase tracking-widest clip-path-slant h-14 px-8">
-                View Rankings
-              </Button>
-            </Link>
+          <div className="rounded-3xl border border-border bg-background/55 p-5 backdrop-blur">
+            <p className="eyebrow">Next up</p>
+            {tournaments.isLoading ? <div className="mt-4 h-44 animate-pulse rounded-2xl bg-muted" role="status" aria-label="Loading next tournament" />
+            : tournaments.data?.tournaments?.[0] ? <>
+              <h2 className="mt-3 font-display text-2xl font-black leading-tight">{tournaments.data.tournaments[0].title}</h2>
+              <p className="mt-2 text-sm capitalize text-muted-foreground">{tournaments.data.tournaments[0].gameMode} · {tournaments.data.tournaments[0].mapName}</p>
+              <div className="mt-5 grid grid-cols-3 gap-3 text-center">
+                <div className="rounded-2xl bg-surface-2 p-3"><p className="text-[11px] font-bold font-bold text-muted-foreground">Entry</p><p className="mt-1 font-bold text-success">{tournaments.data.tournaments[0].entryFee > 0 ? formatMoney(tournaments.data.tournaments[0].entryFee) : "Free"}</p></div>
+                <div className="rounded-2xl bg-surface-2 p-3"><p className="text-[11px] font-bold font-bold text-muted-foreground">Prize</p><p className="mt-1 font-bold text-gold">{formatMoney(tournaments.data.tournaments[0].prizePool)}</p></div>
+                <div className="rounded-2xl bg-surface-2 p-3"><p className="text-[11px] font-bold font-bold text-muted-foreground">Slots</p><p className="mt-1 font-bold tabular">{tournaments.data.tournaments[0].filledSlots}/{tournaments.data.tournaments[0].maxSlots}</p></div>
+              </div>
+              <Button asChild className="mt-5 min-h-12 w-full font-bold"><Link href={`/tournaments/${tournaments.data.tournaments[0].id}`}>View tournament</Link></Button>
+            </> : <p className="mt-4 text-muted-foreground">No upcoming tournament is scheduled yet. Browse completed events and rankings while the next room is prepared.</p>}
           </div>
-        </motion.div>
+        </div>
       </section>
 
-      {/* Featured Tournaments */}
-      <section className="space-y-8">
-        <div className="flex items-center justify-between">
-          <h2 className="text-3xl font-bold font-display uppercase tracking-wider flex items-center gap-3">
-            <Zap className="h-8 w-8 text-primary neon-text" /> 
-            Upcoming Matches
-          </h2>
-          <Link href="/tournaments" className="text-primary hover:text-secondary font-mono text-sm uppercase tracking-wider hidden sm:flex items-center gap-1">
-            View All <ArrowRight className="h-4 w-4" />
+      <section className="grid gap-4 md:grid-cols-3" aria-label="How FREARENA works">
+        {[["1","Pick your room","Compare mode, map, start time, slots and rules in one scan."],["2","Register and check in","Confirm your game ID, squad details and check-in before the room opens."],["3","Play, verify, rank","Room access, screenshot results, points and standings stay in one flow."]].map(([n,t,d])=>(
+          <article key={n} className="surface-panel card-hover p-5"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary font-display font-black text-primary-foreground">{n}</span><h2 className="mt-4 font-display text-xl font-bold">{t}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">{d}</p></article>
+        ))}
+      </section>
+
+      <section className="space-y-6" aria-labelledby="upcoming-heading">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="upcoming-heading" className="font-display text-2xl font-black tracking-tight sm:text-3xl">Upcoming tournaments</h2>
+          <Link href="/tournaments" className="inline-flex min-h-11 items-center gap-1 font-mono text-sm font-bold text-primary-text hover:text-success">
+            View all <ArrowRight className="h-4 w-4" aria-hidden />
           </Link>
         </div>
-
-        {isLoadingTournaments ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {[1, 2, 3].map(i => (
-              <div key={i} className="h-48 rounded-xl bg-card border border-border animate-pulse" />
-            ))}
+        {tournaments.isLoading ? (
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Loading tournaments">
+            {[1,2,3].map(i => <div key={i} className="h-72 animate-pulse rounded-xl border border-border bg-card" />)}
           </div>
-        ) : !tournamentsData?.tournaments?.length ? (
-          <Card className="border-dashed border-primary/30 bg-card/30">
-            <CardContent className="flex flex-col items-center justify-center py-12">
-              <Trophy className="h-12 w-12 text-muted-foreground mb-4 opacity-50" />
-              <p className="text-muted-foreground font-mono uppercase tracking-widest">No upcoming tournaments right now.</p>
-            </CardContent>
-          </Card>
+        ) : tournaments.isError ? (
+          <ErrorState error={tournaments.error} onRetry={() => tournaments.refetch()} retrying={tournaments.isFetching} />
+        ) : !tournaments.data?.tournaments?.length ? (
+          <EmptyState title="No upcoming tournaments" description="Nothing is scheduled right now. Check the tournaments page for ongoing and completed events." />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {tournamentsData?.tournaments.map((t) => (
-              <Link key={t.id} href={`/tournaments/${t.id}`}>
-                <Card className="group cursor-pointer transition-all duration-300 bg-card/80 backdrop-blur overflow-hidden flex flex-col sm:flex-row relative hover:neon-border border-primary/20">
-                  <div className="absolute top-0 right-0 p-2 z-10 flex gap-2">
-                    <div className="px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider border rounded shadow-sm bg-background/90 backdrop-blur text-primary border-primary/30">
-                      {t.status}
-                    </div>
-                  </div>
-
-                  <div className="w-full sm:w-48 h-48 sm:h-auto bg-muted relative shrink-0">
-                    <img
-                      src={t.bannerUrl || getDefaultBanner(t.gameMode)}
-                      alt={t.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      onError={(e) => { (e.target as HTMLImageElement).src = getDefaultBanner("squad"); }}
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-r from-transparent to-card hidden sm:block" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-card to-transparent sm:hidden" />
-                  </div>
-
-                  <CardContent className="p-5 flex-1 flex flex-col justify-between relative z-10">
-                    <div>
-                      <h3 className="text-xl font-bold font-display uppercase tracking-wider mb-2 group-hover:text-primary transition-colors line-clamp-2">{t.title}</h3>
-                      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground font-mono mb-3">
-                        <span className="flex items-center gap-1"><Zap className="h-3 w-3 text-primary" /> {format(new Date(t.startDateTime), "MMM do, h:mm a")}</span>
-                        <span className="flex items-center gap-1"><Map className="h-3 w-3 text-secondary" /> {t.mapName}</span>
-                        <span className="flex items-center gap-1"><Users className="h-3 w-3 text-white" /> {t.gameMode.toUpperCase()}</span>
-                      </div>
-                      <div className="flex items-center gap-2 mb-3 bg-primary/5 border border-primary/20 rounded px-3 py-1.5 w-fit text-xs">
-                        <span className="text-muted-foreground font-mono uppercase tracking-wider">Starts in</span>
-                        <TournamentCountdown startDateTime={t.startDateTime} />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 mt-2">
-                      <div>
-                        <p className="text-[10px] text-muted-foreground font-mono uppercase mb-1">Prize / Fee</p>
-                        <div className="flex items-center gap-2 font-mono">
-                          <span className="text-secondary font-bold flex items-center"><IndianRupee className="h-3 w-3" />{t.prizePool}</span>
-                          <span className="text-muted-foreground text-xs">/</span>
-                          <span className="text-primary font-bold flex items-center">{t.entryFee > 0 ? <><IndianRupee className="h-3 w-3" />{t.entryFee}</> : "FREE"}</span>
-                        </div>
-                      </div>
-                      <div className="flex flex-col justify-end">
-                        <div className="flex justify-between text-[10px] font-mono uppercase text-muted-foreground mb-1">
-                          <span>Slots</span>
-                          <span>{t.filledSlots}/{t.maxSlots}</span>
-                        </div>
-                        <div className="w-full bg-background h-1.5 rounded-full overflow-hidden border border-border/50">
-                          <div
-                            className={`h-full ${t.filledSlots >= t.maxSlots ? 'bg-destructive shadow-[0_0_5px_rgba(255,0,0,0.8)]' : 'bg-primary shadow-[0_0_5px_rgba(0,245,255,0.8)]'}`}
-                            style={{ width: `${(t.filledSlots / t.maxSlots) * 100}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </Link>
-            ))}
-          </div>
+          <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {tournaments.data.tournaments.map(t => <li key={t.id}><TournamentCard t={t} /></li>)}
+          </ul>
         )}
       </section>
 
-      {/* Top Players */}
-      <section className="space-y-8 pt-8">
-        <div className="flex items-center justify-between">
-          <h2 className="text-3xl font-bold font-display uppercase tracking-wider flex items-center gap-3">
-            <Trophy className="h-8 w-8 text-secondary neon-text-green" /> 
-            Hall of Fame
+      <section className="space-y-6" aria-labelledby="rankings-heading">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="rankings-heading" className="flex items-center gap-3 font-display text-2xl font-black tracking-tight sm:text-3xl">
+            <Trophy className="h-7 w-7 text-success" aria-hidden /> Top players
           </h2>
-          <Link href="/leaderboard" className="text-secondary hover:text-primary font-mono text-sm uppercase tracking-wider hidden sm:flex items-center gap-1">
-            Full Rankings <ArrowRight className="h-4 w-4" />
+          <Link href="/leaderboard" className="inline-flex min-h-11 items-center gap-1 font-mono text-sm font-bold text-success hover:text-primary-text">
+            Full rankings <ArrowRight className="h-4 w-4" aria-hidden />
           </Link>
         </div>
 
-        {/* Live platform stats */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Total Registered Players */}
-          <div className="relative overflow-hidden rounded-xl border border-primary/30 bg-card/60 backdrop-blur p-5 flex items-center gap-4 shadow-[0_0_20px_rgba(0,245,255,0.08)]">
-            <div className="flex-shrink-0 w-14 h-14 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center shadow-[0_0_12px_rgba(0,245,255,0.3)]">
-              <Users className="h-7 w-7 text-primary" />
-            </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card className="border-primary/30 bg-card/60"><CardContent className="flex items-center gap-4 p-5">
+            <Users className="h-8 w-8 shrink-0 text-primary-text" aria-hidden />
             <div>
-              <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground mb-1">Total Registered IDs</p>
-              <p className="text-4xl font-black font-display text-primary tabular-nums leading-none">
-                {statsData?.totalPlayers ?? "—"}
+              <p className="font-mono text-xs font-bold text-muted-foreground">Registered players</p>
+              <p className="font-display text-3xl font-black leading-none text-primary-text">
+                {stats.isLoading ? "…" : stats.isError ? "Unavailable" : (stats.data?.totalPlayers ?? "—")}
               </p>
-              <p className="font-mono text-xs text-muted-foreground mt-1">Warriors on the platform</p>
+              {stats.isError && <button type="button" onClick={() => stats.refetch()} className="mt-1 min-h-11 text-sm text-primary-text underline">Retry</button>}
             </div>
-            <div className="absolute inset-0 bg-gradient-to-r from-primary/5 via-transparent to-transparent pointer-events-none" />
-          </div>
-
-          {/* Top Fragger */}
-          <div className="relative overflow-hidden rounded-xl border border-destructive/30 bg-card/60 backdrop-blur p-5 flex items-center gap-4 shadow-[0_0_20px_rgba(255,60,60,0.08)]">
-            <div className="flex-shrink-0 w-14 h-14 rounded-full bg-destructive/10 border border-destructive/30 flex items-center justify-center shadow-[0_0_12px_rgba(255,60,60,0.3)]">
-              <Crosshair className="h-7 w-7 text-destructive" />
+          </CardContent></Card>
+          <Card className="border-destructive/30 bg-card/60"><CardContent className="flex items-center gap-4 p-5">
+            <Crosshair className="h-8 w-8 shrink-0 text-destructive" aria-hidden />
+            <div className="min-w-0">
+              <p className="font-mono text-xs font-bold text-muted-foreground">Most kills</p>
+              {stats.isLoading ? <p className="font-display text-2xl font-black">…</p>
+                : stats.isError ? <p className="font-display text-2xl font-black text-muted-foreground">Unavailable</p>
+                : stats.data?.topKiller ? <>
+                    <p className="truncate font-display text-2xl font-black uppercase leading-none">{stats.data.topKiller.user.inGameName}</p>
+                    <p className="mt-1 font-mono text-sm text-muted-foreground">{stats.data.topKiller.totalKills} total kills</p>
+                  </>
+                : <p className="font-display text-2xl font-black text-muted-foreground">No results yet</p>}
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground mb-1 flex items-center gap-1">
-                <Flame className="h-3 w-3 text-orange-400" /> Top Fragger — Most Kills
-              </p>
-              {statsData?.topKiller ? (
-                <>
-                  <p className="text-2xl font-black font-display text-destructive uppercase tracking-wider leading-none truncate">
-                    {statsData.topKiller.user.inGameName}
-                  </p>
-                  <p className="font-mono text-sm text-muted-foreground mt-1">
-                    <span className="text-orange-400 font-bold">{statsData.topKiller.totalKills}</span> total kills · UID {statsData.topKiller.user.freeFireUid}
-                  </p>
-                </>
-              ) : (
-                <p className="text-2xl font-black font-display text-muted-foreground leading-none">No kills yet</p>
-              )}
-            </div>
-            <div className="absolute inset-0 bg-gradient-to-r from-destructive/5 via-transparent to-transparent pointer-events-none" />
-          </div>
+          </CardContent></Card>
         </div>
 
-        {isLoadingLeaderboard ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {[1, 2, 3].map(i => (
-              <div key={i} className="h-32 rounded-xl bg-card border border-border animate-pulse" />
-            ))}
-          </div>
-        ) : !leaderboardData?.players?.length ? (
-          <Card className="border-dashed border-secondary/30 bg-card/30">
-            <CardContent className="flex flex-col items-center justify-center py-12">
-              <Medal className="h-12 w-12 text-muted-foreground mb-4 opacity-50" />
-              <p className="text-muted-foreground font-mono uppercase tracking-widest">Rankings are empty.</p>
-            </CardContent>
-          </Card>
+        {leaderboard.isLoading ? (
+          <div className="grid gap-6 md:grid-cols-3" role="status" aria-label="Loading rankings">{[1,2,3].map(i => <div key={i} className="h-32 animate-pulse rounded-xl border border-border bg-card" />)}</div>
+        ) : leaderboard.isError ? (
+          <ErrorState error={leaderboard.error} onRetry={() => leaderboard.refetch()} retrying={leaderboard.isFetching} />
+        ) : !leaderboard.data?.players?.length ? (
+          <EmptyState title="Rankings are empty" description="Once tournament results are published, the top players will appear here." />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {leaderboardData?.players.map((player, idx) => (
-              <Link key={player.user.id} href={`/profile/${player.user.id}`}>
-                <Card className={`group cursor-pointer transition-all duration-300 bg-card/80 backdrop-blur border-border/50 overflow-hidden relative
-                  ${idx === 0 ? 'neon-border-green' : 'hover:border-primary/50'}`}>
-                  
-                  {idx === 0 && (
-                    <div className="absolute top-0 right-0 bg-secondary text-secondary-foreground font-bold px-3 py-1 font-mono text-xs rounded-bl-lg z-10 shadow-[0_0_10px_rgba(57,255,20,0.5)]">
-                      #1 GLOBAL
+          <ul className="grid gap-6 md:grid-cols-3">
+            {leaderboard.data.players.map(player => (
+              <li key={player.user.id}>
+                <Card className="border-border/60 bg-card/80 transition-colors hover:border-success/50">
+                  <Link href={`/profile/${player.user.id}`} className="block p-6" aria-label={`View profile of ${player.user.inGameName}, rank ${player.rank}`}>
+                    <div className="flex items-center gap-4">
+                      <span className="font-display text-4xl font-black text-muted-foreground">#{player.rank}</span>
+                      <span className="min-w-0">
+                        <span className="block truncate font-display text-xl font-bold font-bold">{player.user.inGameName}</span>
+                        <span className="mt-1 flex flex-wrap gap-x-4 font-mono text-sm">
+                          <span className="text-primary-text">{player.totalKills} kills</span>
+                          <span className="text-success">{formatMoney(player.totalEarnings)} earned</span>
+                        </span>
+                      </span>
                     </div>
-                  )}
-
-                  <CardContent className="p-6 flex items-center gap-4">
-                    <div className={`text-4xl font-black font-display opacity-20 ${idx === 0 ? 'text-secondary opacity-40' : ''}`}>
-                      #{player.rank}
-                    </div>
-                    
-                    <div className="flex-1">
-                      <h3 className="text-xl font-bold font-display uppercase tracking-wider group-hover:text-secondary transition-colors">
-                        {player.user.inGameName}
-                      </h3>
-                      <p className="text-xs text-muted-foreground font-mono mb-2">UID: {player.user.freeFireUid}</p>
-                      
-                      <div className="flex gap-4 text-sm font-mono mt-2">
-                        <span className="flex items-center gap-1 text-primary"><Users className="h-3 w-3" /> {player.totalKills} Kills</span>
-                        <span className="flex items-center gap-1 text-secondary"><IndianRupee className="h-3 w-3" /> {player.totalEarnings}</span>
-                      </div>
-                    </div>
-                  </CardContent>
+                  </Link>
                 </Card>
-              </Link>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
     </div>

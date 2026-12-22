@@ -13,6 +13,9 @@ if (Number.isNaN(Number(rawPort)) || Number(rawPort) <= 0) {
 const port = Number(rawPort);
 
 const basePath = process.env.BASE_PATH ?? "/";
+// API target for local dev/preview. Override with API_PROXY_TARGET (or VITE_API_PROXY_TARGET).
+const apiProxyTarget = process.env.API_PROXY_TARGET ?? process.env.VITE_API_PROXY_TARGET ?? "http://127.0.0.1:18080";
+const apiProxy = { "/api": { target: apiProxyTarget, changeOrigin: true } };
 
 export default defineConfig({
   base: basePath,
@@ -47,6 +50,7 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    proxy: apiProxy,
     port,
     host: "0.0.0.0",
     allowedHosts: true,
@@ -56,6 +60,7 @@ export default defineConfig({
     },
   },
   preview: {
+    proxy: apiProxy,
     port,
     host: "0.0.0.0",
     allowedHosts: true,

@@ -3,222 +3,185 @@ import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { useLogout } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, User, ShieldAlert, LogOut, Swords, Menu, Wallet, HeadphonesIcon } from "lucide-react";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Bell, User, ShieldAlert, LogOut, Swords, Menu, Wallet, HeadphonesIcon, Settings, Home, Trophy, ListOrdered, Users } from "lucide-react";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useState } from "react";
+import { formatMoney } from "@/lib/product";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-  const { user, isAuthenticated } = useAuth();
-  const [location] = useLocation();
+  const { user, isAuthenticated, isLoading, isBanned } = useAuth();
+  const [location, setLocation] = useLocation();
   const logout = useLogout();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  const walletBalance = (user as any)?.walletBalance ?? 0;
+  const walletBalance = user?.walletBalance;
 
   const handleLogout = () => {
     logout.mutate(undefined, {
-      onSuccess: () => {
-        queryClient.clear();
-        window.location.href = "/";
-      },
+      onSuccess: () => { queryClient.clear(); setLocation("/"); },
       onError: () => {
         queryClient.clear();
-        window.location.href = "/";
-      }
+        toast({ title: "Logged out locally", description: "The server could not confirm logout. If this is a shared device, close the browser tab as well.", variant: "destructive" });
+        setLocation("/");
+      },
     });
   };
 
+  const linkCls = (path: string) =>
+    `inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 transition-colors hover:bg-accent hover:text-foreground ${location === path || location.startsWith(path + "/") ? "bg-primary/15 text-primary-text" : "text-muted-foreground"}`;
+  const current = (path: string) => (location === path || location.startsWith(path + "/") ? "page" as const : undefined);
+
   const NavLinks = ({ onNavigate }: { onNavigate?: () => void }) => (
     <>
-      <Link href="/tournaments" onClick={onNavigate} className={`hover:text-primary transition-colors ${location === "/tournaments" ? "text-primary neon-text" : "text-muted-foreground"}`}>Tournaments</Link>
-      <Link href="/leaderboard" onClick={onNavigate} className={`hover:text-primary transition-colors ${location === "/leaderboard" ? "text-primary neon-text" : "text-muted-foreground"}`}>Leaderboard</Link>
+      <Link href="/tournaments" onClick={onNavigate} aria-current={current("/tournaments")} className={linkCls("/tournaments")}>Tournaments</Link>
+      <Link href="/leaderboard" onClick={onNavigate} aria-current={current("/leaderboard")} className={linkCls("/leaderboard")}>Leaderboard</Link>
+      <Link href="/looking-for-team" onClick={onNavigate} aria-current={current("/looking-for-team")} className={linkCls("/looking-for-team")}>Find Team</Link>
       {isAuthenticated && (
         <>
-          <Link href="/my-matches" onClick={onNavigate} className={`hover:text-primary transition-colors flex items-center gap-1 ${location === "/my-matches" ? "text-primary neon-text" : "text-muted-foreground"}`}>
-            My Matches
-          </Link>
-          <Link href="/wallet" onClick={onNavigate} className={`hover:text-primary transition-colors flex items-center gap-1 ${location === "/wallet" ? "text-primary neon-text" : "text-muted-foreground"}`}>
-            Wallet
-          </Link>
-          <Link href="/notifications" onClick={onNavigate} className={`hover:text-primary transition-colors flex items-center gap-1 ${location === "/notifications" ? "text-primary neon-text" : "text-muted-foreground"}`}>
-            <Bell className="h-4 w-4" />
+          <Link href="/my-matches" onClick={onNavigate} aria-current={current("/my-matches")} className={linkCls("/my-matches")}>My Matches</Link>
+          <Link href="/wallet" onClick={onNavigate} aria-current={current("/wallet")} className={linkCls("/wallet")}>Wallet</Link>
+          <Link href="/notifications" onClick={onNavigate} aria-current={current("/notifications")} aria-label="Notifications" className={linkCls("/notifications")}>
+            <Bell className="h-4 w-4" aria-hidden /><span className="md:sr-only">Notifications</span>
           </Link>
         </>
       )}
-      <Link href="/support" onClick={onNavigate} className={`hover:text-primary transition-colors flex items-center gap-1 ${location === "/support" ? "text-primary neon-text" : "text-muted-foreground"}`}>
-        Support
-      </Link>
+      <Link href="/support" onClick={onNavigate} aria-current={current("/support")} className={linkCls("/support")}>Support</Link>
     </>
   );
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col font-sans selection:bg-primary selection:text-primary-foreground relative overflow-hidden">
-      <div className="fixed inset-0 pointer-events-none z-0 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-primary/10 via-background to-background opacity-50" />
-
-      <header className="sticky top-0 z-50 w-full border-b border-primary/20 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/60 shadow-[0_4px_20px_rgba(0,245,255,0.05)]">
-        <div className="container mx-auto px-4 flex h-16 items-center justify-between">
-
-          {/* Logo */}
-          <Link href="/" className="flex items-center gap-2 transition-transform hover:scale-105 z-10">
-            <Swords className="h-6 w-6 text-primary drop-shadow-[0_0_8px_rgba(0,245,255,0.8)]" />
-            <span className="font-display text-2xl font-bold tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-primary to-secondary drop-shadow-[0_0_10px_rgba(0,245,255,0.3)] uppercase">
-              FF ARENA
-            </span>
+    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-background font-sans text-foreground selection:bg-primary selection:text-primary-foreground">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">
+        Skip to main content
+      </a>
+      <header className="sticky top-0 z-50 w-full border-b border-border/80 bg-background/85 backdrop-blur-xl">
+        <div className="container mx-auto flex h-16 items-center justify-between gap-2 px-3 sm:px-4">
+          <Link href="/" aria-label="FREARENA home" className="flex min-h-11 shrink-0 items-center gap-2">
+            <Swords className="h-6 w-6 shrink-0 text-primary-text" aria-hidden />
+            <span className="whitespace-nowrap font-display text-xl font-black tracking-[0.08em] sm:text-2xl">FRE<span className="text-primary-text">ARENA</span></span>
           </Link>
 
-          {/* Desktop nav links */}
-          <nav className="hidden md:flex items-center gap-8 text-sm font-semibold uppercase tracking-widest z-10">
+          <nav aria-label="Primary" className="z-10 hidden items-center gap-3 text-sm xl:gap-5 font-semibold lg:flex">
             <NavLinks />
           </nav>
 
-          {/* Right side actions */}
-          <div className="flex items-center gap-1 md:gap-3 z-10">
-            {isAuthenticated ? (
+          <div className="z-10 flex shrink-0 items-center gap-1 sm:gap-2">
+            {isLoading ? (
+              <span role="status" aria-label="Checking session" className="h-9 w-24 animate-pulse rounded bg-muted" />
+            ) : isAuthenticated ? (
               <>
-                {/* Admin button — desktop only */}
                 {user?.isAdmin && (
-                  <Link href="/admin">
-                    <Button variant="outline" size="sm" className="hidden sm:flex border-primary/50 hover:bg-primary/10 hover:text-primary transition-all clip-path-slant rounded-none font-mono">
-                      <ShieldAlert className="h-4 w-4 mr-2" />
-                      Admin
-                    </Button>
-                  </Link>
-                )}
-
-                {/* Profile — always visible */}
-                <Link href="/profile">
-                  <Button variant="ghost" size="sm" className="flex items-center gap-1.5 hover:bg-accent hover:text-primary transition-colors font-mono px-2">
-                    <User className="h-4 w-4 shrink-0" />
-                    <span className="hidden sm:inline text-sm truncate max-w-[80px]">{user?.inGameName}</span>
+                  <Button asChild variant="outline" size="sm" className="hidden min-h-11 border-primary/50 sm:flex">
+                    <Link href="/admin"><ShieldAlert className="mr-2 h-4 w-4" aria-hidden />Admin</Link>
                   </Button>
+                )}
+                <Button asChild variant="ghost" size="sm" className="min-h-11 px-2" aria-label="Your profile">
+                  <Link href="/profile"><User className="h-4 w-4 shrink-0" aria-hidden /><span className="hidden max-w-[80px] truncate text-sm sm:inline">{user?.inGameName}</span></Link>
+                </Button>
+                <Link href="/wallet" aria-label={`Wallet, balance ${walletBalance == null ? "unavailable" : formatMoney(walletBalance)}`}
+                  className="flex min-h-11 items-center gap-2 rounded-lg border border-success/40 bg-success/10 px-2.5 py-1.5 transition-colors hover:bg-success/20">
+                  <Wallet className="h-4 w-4 shrink-0 text-success" aria-hidden />
+                  <span className="flex flex-col items-start leading-none">
+                    <span className="font-mono text-[10px] font-bold text-success/80">Sandbox wallet</span>
+                    <span className="font-mono text-xs font-bold text-success">{walletBalance == null ? "—" : formatMoney(walletBalance)}</span>
+                  </span>
                 </Link>
-
-                {/* Wallet icon + balance — always visible */}
-                <Link href="/wallet">
-                  <button className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-secondary/40 bg-secondary/8 hover:bg-secondary/20 transition-all shadow-[0_0_10px_rgba(57,255,20,0.1)] hover:shadow-[0_0_14px_rgba(57,255,20,0.25)] min-w-[72px]">
-                    <Wallet className="h-4 w-4 text-secondary shrink-0 drop-shadow-[0_0_6px_rgba(57,255,20,0.7)]" />
-                    <div className="flex flex-col items-start leading-none">
-                      <span className="text-[9px] font-mono text-secondary/60 uppercase tracking-wider">Wallet</span>
-                      <span className="text-xs font-mono font-bold text-secondary">
-                        ₹{walletBalance.toLocaleString("en-IN")}
-                      </span>
-                    </div>
-                  </button>
-                </Link>
-
-                {/* Logout — desktop only (mobile gets it in the hamburger) */}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={handleLogout}
-                  className="hidden md:flex hover:text-destructive hover:bg-destructive/10"
-                  title="Logout"
-                >
-                  <LogOut className="h-4 w-4" />
+                <Button variant="ghost" size="icon" onClick={handleLogout} disabled={logout.isPending}
+                  className="hidden min-h-11 min-w-11 hover:bg-destructive/10 hover:text-destructive lg:flex" aria-label="Log out">
+                  <LogOut className="h-4 w-4" aria-hidden />
                 </Button>
               </>
             ) : (
-              <div className="flex items-center gap-2">
-                <Link href="/login">
-                  <Button variant="ghost" className="hidden sm:flex hover:bg-primary/10 hover:text-primary font-mono uppercase tracking-wider">Login</Button>
-                </Link>
-                <Link href="/register">
-                  <Button className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-[0_0_15px_rgba(0,245,255,0.5)] border border-primary/50 clip-path-slant rounded-none font-bold uppercase tracking-wider">
-                    Register
-                  </Button>
-                </Link>
+              <div className="flex items-center gap-1 sm:gap-2">
+                <Button asChild variant="ghost" className="hidden min-h-11 font-bold sm:flex"><Link href="/login">Login</Link></Button>
+                <Button asChild className="min-h-11 font-bold font-bold"><Link href="/register">Register</Link></Button>
               </div>
             )}
 
-            {/* Hamburger — mobile only */}
             <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
               <SheetTrigger asChild>
-                <Button variant="ghost" size="icon" className="md:hidden ml-1">
-                  <Menu className="h-5 w-5" />
+                <Button variant="ghost" size="icon" className="ml-1 min-h-11 min-w-11 lg:hidden" aria-label="Open menu">
+                  <Menu className="h-5 w-5" aria-hidden />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="right" className="bg-background/95 backdrop-blur border-l-primary/20 flex flex-col">
-
-                {/* Wallet summary at top of menu when logged in */}
+              <SheetContent side="right" className="flex w-[min(85vw,320px)] flex-col border-l-primary/20 bg-background">
+                <SheetHeader><SheetTitle className="font-display font-bold">Menu</SheetTitle></SheetHeader>
                 {isAuthenticated && (
-                  <Link href="/wallet" onClick={() => setMobileMenuOpen(false)}>
-                    <div className="mt-6 mb-2 flex items-center gap-3 p-3 rounded-xl border border-secondary/30 bg-secondary/5 hover:bg-secondary/10 transition-colors">
-                      <div className="flex flex-col items-center justify-center w-10 h-10 rounded-lg bg-secondary/10 border border-secondary/20">
-                        <Wallet className="h-4 w-4 text-secondary" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-mono text-muted-foreground uppercase tracking-wider">Wallet Balance</p>
-                        <p className="text-lg font-bold font-mono text-secondary leading-tight">
-                          ₹{walletBalance.toLocaleString("en-IN")}
-                        </p>
-                      </div>
-                    </div>
+                  <Link href="/wallet" onClick={() => setMobileMenuOpen(false)} className="mt-4 flex items-center gap-3 rounded-xl border border-success/30 bg-success/5 p-3">
+                    <Wallet className="h-5 w-5 text-success" aria-hidden />
+                    <span>
+                      <span className="block text-xs uppercase text-muted-foreground">Wallet balance</span>
+                      <span className="block text-lg font-bold text-success">{walletBalance == null ? "Unavailable" : formatMoney(walletBalance)}</span>
+                    </span>
                   </Link>
                 )}
-
-                <div className="flex flex-col gap-5 mt-4 flex-1 text-sm font-semibold uppercase tracking-widest">
+                <nav aria-label="Mobile" className="mt-4 flex flex-1 flex-col gap-1 overflow-y-auto text-sm font-semibold font-bold">
                   <NavLinks onNavigate={() => setMobileMenuOpen(false)} />
-
-                  {!isAuthenticated && (
-                    <div className="flex flex-col gap-4 mt-4">
-                      <Link href="/login" onClick={() => setMobileMenuOpen(false)} className="text-muted-foreground hover:text-primary uppercase tracking-widest font-semibold">Login</Link>
-                      <Link href="/register" onClick={() => setMobileMenuOpen(false)} className="text-muted-foreground hover:text-primary uppercase tracking-widest font-semibold">Register</Link>
-                    </div>
-                  )}
-
-                  {isAuthenticated && (
+                  {!isAuthenticated && !isLoading && (
                     <>
-                      {user?.isAdmin && (
-                        <Link href="/admin" onClick={() => setMobileMenuOpen(false)} className="text-muted-foreground hover:text-primary uppercase tracking-widest font-semibold flex items-center gap-2">
-                          <ShieldAlert className="h-4 w-4" /> Admin Dashboard
-                        </Link>
-                      )}
-                      <Link href="/profile" onClick={() => setMobileMenuOpen(false)} className="text-muted-foreground hover:text-primary uppercase tracking-widest font-semibold flex items-center gap-2">
-                        <User className="h-4 w-4" /> Profile
-                      </Link>
+                      <Link href="/login" onClick={() => setMobileMenuOpen(false)} className={linkCls("/login")}>Login</Link>
+                      <Link href="/register" onClick={() => setMobileMenuOpen(false)} className={linkCls("/register")}>Register</Link>
                     </>
                   )}
-                </div>
-
-                {/* Logout at the bottom of the mobile menu */}
+                  {isAuthenticated && (
+                    <>
+                      {user?.isAdmin && <Link href="/admin" onClick={() => setMobileMenuOpen(false)} className={linkCls("/admin")}><ShieldAlert className="h-4 w-4" aria-hidden /> Admin Dashboard</Link>}
+                      <Link href="/profile" onClick={() => setMobileMenuOpen(false)} className={linkCls("/profile")}><User className="h-4 w-4" aria-hidden /> Profile</Link>
+                      <Link href="/account" onClick={() => setMobileMenuOpen(false)} className={linkCls("/account")}><Settings className="h-4 w-4" aria-hidden /> Account settings</Link>
+                    </>
+                  )}
+                </nav>
                 {isAuthenticated && (
-                  <div className="border-t border-primary/20 pt-5 pb-4 mt-4">
-                    <p className="text-xs font-mono text-muted-foreground mb-3 truncate">{user?.inGameName}</p>
-                    <Button
-                      variant="destructive"
-                      className="w-full flex items-center gap-2 font-bold uppercase tracking-wider"
-                      onClick={() => { setMobileMenuOpen(false); handleLogout(); }}
-                    >
-                      <LogOut className="h-4 w-4" />
-                      Logout
+                  <div className="mt-4 border-t border-primary/20 pb-4 pt-5">
+                    <p className="mb-3 truncate text-xs text-muted-foreground">{user?.inGameName}</p>
+                    <Button variant="destructive" className="min-h-11 w-full font-bold font-bold" disabled={logout.isPending}
+                      onClick={() => { setMobileMenuOpen(false); handleLogout(); }}>
+                      <LogOut className="mr-2 h-4 w-4" aria-hidden /> Logout
                     </Button>
                   </div>
                 )}
               </SheetContent>
             </Sheet>
           </div>
-
         </div>
+        {isBanned && (
+          <p role="alert" className="border-t border-destructive/40 bg-destructive/10 px-4 py-2 text-center text-sm">
+            Your account is suspended. <Link href="/support" className="underline">Contact support</Link> if you believe this is a mistake.
+          </p>
+        )}
       </header>
 
-      <main className="flex-1 container mx-auto px-4 py-8 z-10">
+      <main id="main-content" className="container z-10 mx-auto w-full max-w-7xl flex-1 px-4 pb-28 pt-8 sm:px-6 lg:pb-12">
         {children}
       </main>
 
-      <footer className="border-t border-primary/20 py-8 bg-card/50 backdrop-blur z-10">
-        <div className="container mx-auto px-4 flex flex-col items-center justify-between gap-4 md:flex-row">
-          <div className="flex items-center gap-2 opacity-80">
-            <Swords className="h-5 w-5 text-primary" />
-            <span className="font-display text-xl font-bold tracking-wider uppercase text-foreground">FF ARENA</span>
+      <nav aria-label="Mobile primary" className="fixed inset-x-3 bottom-3 z-50 grid grid-cols-5 rounded-2xl border border-border bg-card/95 p-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.45)] backdrop-blur lg:hidden">
+        {[
+          { href: "/", label: "Home", icon: Home },
+          { href: "/tournaments", label: "Play", icon: Trophy },
+          { href: "/my-matches", label: "Matches", icon: ListOrdered },
+          { href: "/leaderboard", label: "Ranks", icon: Users },
+          { href: isAuthenticated ? "/profile" : "/login", label: isAuthenticated ? "Profile" : "Login", icon: User },
+        ].map(item => {
+          const Icon = item.icon; const active = location === item.href || (item.href !== "/" && location.startsWith(item.href + "/"));
+          return <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold ${active ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}><Icon className="h-5 w-5" aria-hidden />{item.label}</Link>;
+        })}
+      </nav>
+
+      <footer className="z-10 border-t border-border bg-card/40 py-10">
+        <div className="container mx-auto flex flex-col items-center justify-between gap-4 px-4 md:flex-row">
+          <div className="flex items-center gap-2">
+            <Swords className="h-5 w-5 text-primary-text" aria-hidden />
+            <span className="font-display text-xl font-black tracking-[0.08em]">FRE<span className="text-primary-text">ARENA</span></span>
           </div>
-          <p className="text-center text-sm text-muted-foreground font-mono">
-            Built for competitive mobile gamers. Step into the arena.
-          </p>
-          <Link href="/support" className="flex items-center gap-1.5 text-sm font-mono text-muted-foreground hover:text-primary transition-colors">
-            <HeadphonesIcon className="h-4 w-4" />
-            Support
-          </Link>
+          <p className="text-center text-sm text-muted-foreground">Custom-room tournaments with transparent slots, points and room release.</p>
+          <nav aria-label="Footer" className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm">
+            <Link href="/tournaments" className="inline-flex min-h-11 items-center text-muted-foreground hover:text-primary-text">Tournaments</Link>
+            <Link href="/looking-for-team" className="inline-flex min-h-11 items-center text-muted-foreground hover:text-primary-text">Find team</Link>
+            <Link href="/support" className="inline-flex min-h-11 items-center gap-1.5 text-muted-foreground hover:text-primary-text"><HeadphonesIcon className="h-4 w-4" aria-hidden /> Support</Link>
+          </nav>
         </div>
       </footer>
     </div>

@@ -1,0 +1,84 @@
+# FREARENA local/staging stack: web (nginx) + API + PostgreSQL.
+# Copy .env.example to .env and set POSTGRES_PASSWORD + SESSION_SECRET first.
+# Real-money features are not enabled by this file; see
+# docs/project/FEATURE_DECISIONS.md section 7.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-frearena}
+      POSTGRES_USER: ${POSTGRES_USER:-frearena}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-frearena} -d ${POSTGRES_DB:-frearena}",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-frearena}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-frearena}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      REAL_MONEY_ENABLED: ${REAL_MONEY_ENABLED:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      UPLOADS_DIR: /app/public/uploads
+      PRIVATE_UPLOADS_DIR: /app/private-uploads
+    volumes:
+      - api-uploads:/app/public/uploads
+      - api-private-uploads:/app/private-uploads
+    ports:
+      # Localhost only: the public entry point is the web service proxy.
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+      target: build
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-frearena}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-frearena}
+    command: ["pnpm", "--filter", "@workspace/db", "run", "migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-5000}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  api-uploads:
+  api-private-uploads:

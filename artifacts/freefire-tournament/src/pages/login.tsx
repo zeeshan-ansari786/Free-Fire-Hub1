@@ -1,12 +1,12 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useLogin, getGetMeQueryKey } from "@workspace/api-client-react";
 import type { ApiError, ErrorResponse } from "@workspace/api-client-react";
-import { useAuth } from "@/hooks/use-auth";
+import { safeReturnUrl } from "@/lib/product";
 import { useLocation, Link } from "wouter";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -24,12 +24,8 @@ export default function Login() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { mutate: login, isPending } = useLogin();
-  const { isAuthenticated, isLoading } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
-
-  useEffect(() => {
-    if (!isLoading && isAuthenticated) setLocation("/");
-  }, [isAuthenticated, isLoading, setLocation]);
+  const returnTo = safeReturnUrl(new URLSearchParams(window.location.search).get("returnTo"));
 
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
@@ -47,7 +43,7 @@ export default function Login() {
           predicate: (query) =>
             JSON.stringify(query.queryKey) !== JSON.stringify(getGetMeQueryKey()),
         });
-        setLocation("/");
+        setLocation(returnTo);
       },
       onError: (err) => {
         const apiErr = err as ApiError<ErrorResponse & { requiresVerification?: boolean; email?: string }>;
@@ -74,19 +70,18 @@ export default function Login() {
     });
   };
 
-  if (isLoading || isAuthenticated) return null;
 
   return (
     <div className="flex items-center justify-center min-h-[70vh]">
-      <Card className="w-full max-w-md neon-border bg-card/80 backdrop-blur">
+      <Card className="w-full max-w-md border border-border bg-card/80 backdrop-blur">
         <CardHeader className="text-center space-y-4">
-          <div className="mx-auto bg-primary/10 p-4 rounded-full w-fit neon-border">
-            <Swords className="h-8 w-8 text-primary" />
+          <div className="mx-auto bg-primary/10 p-4 rounded-full w-fit border border-border">
+            <Swords className="h-8 w-8 text-primary-text" />
           </div>
           <div>
-            <CardTitle className="text-3xl font-bold uppercase tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-primary to-secondary">
-              Enter The Arena
-            </CardTitle>
+            <h1 className="text-3xl font-bold font-bold text-transparent bg-clip-text bg-gradient-to-r from-primary to-secondary">
+              Welcome back
+            </h1>
             <CardDescription className="font-mono mt-2 text-muted-foreground">
               Login to join tournaments and claim your prize.
             </CardDescription>
@@ -100,9 +95,10 @@ export default function Login() {
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-mono text-primary">EMAIL</FormLabel>
+                    <FormLabel className="font-mono text-primary-text">EMAIL</FormLabel>
                     <FormControl>
                       <Input
+                        type="email" autoComplete="email" inputMode="email"
                         placeholder="player@example.com"
                         {...field}
                         className="bg-background/50 border-primary/30 focus-visible:ring-primary font-mono"
@@ -117,41 +113,45 @@ export default function Login() {
                 name="password"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-mono text-primary">PASSWORD</FormLabel>
-                    <FormControl>
-                      <div className="relative">
+                    <FormLabel className="font-mono text-primary-text">PASSWORD</FormLabel>
+                    <div className="relative">
+                      <FormControl>
                         <Input
-                          type={showPassword ? "text" : "password"}
+                          type={showPassword ? "text" : "password"} autoComplete="current-password"
                           placeholder="••••••••"
                           {...field}
                           className="bg-background/50 border-primary/30 focus-visible:ring-primary font-mono pr-10"
                         />
+                      </FormControl>
                         <button
                           type="button"
-                          tabIndex={-1}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                          aria-pressed={showPassword}
                           onClick={() => setShowPassword(v => !v)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                          className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                         >
                           {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                         </button>
-                      </div>
-                    </FormControl>
+                    </div>
                     <FormMessage />
                   </FormItem>
                 )}
               />
               <Button
                 type="submit"
-                className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold uppercase tracking-widest clip-path-slant h-12 rounded-none shadow-[0_0_15px_rgba(0,245,255,0.4)]"
+                className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold font-bold h-12 rounded-xl"
                 disabled={isPending}
               >
                 {isPending ? "Authenticating..." : "Login"}
               </Button>
 
-              <div className="text-center mt-6">
+              <div className="text-center">
+                <Link href="/forgot-password" className="inline-flex min-h-11 items-center text-sm text-primary-text underline underline-offset-4">Forgot password?</Link>
+              </div>
+              <div className="text-center mt-2">
                 <p className="text-sm text-muted-foreground font-mono">
                   Don't have an account?{" "}
-                  <Link href="/register" className="text-primary hover:text-secondary transition-colors underline decoration-primary/30 underline-offset-4">
+                  <Link href={`/register?returnTo=${encodeURIComponent(returnTo)}`} className="text-primary-text hover:text-success transition-colors underline decoration-primary/30 underline-offset-4">
                     Register now
                   </Link>
                 </p>

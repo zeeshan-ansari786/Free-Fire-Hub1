@@ -1,55 +1,40 @@
 import { db, adminConfigTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { config } from "../lib/config";
+import { logger } from "../lib/logger";
 
-const NOTIFY_PHONE = "917777915823";
-
-async function getApiKey(): Promise<string | null> {
-  const [row] = await db.select().from(adminConfigTable).where(eq(adminConfigTable.key, "whatsapp_api_key"));
+/**
+ * Optional admin WhatsApp alerts via CallMeBot. Phone and API key come from
+ * the environment (WHATSAPP_NOTIFY_PHONE / WHATSAPP_API_KEY) or admin config
+ * — never hardcoded. Messages carry only amounts and transaction ids: no
+ * player names, UPI ids, or payment references leave the platform.
+ * Note: CallMeBot requires the key as a query parameter; prefer a provider
+ * with header auth before enabling this in production.
+ */
+async function getConfigValue(key: string): Promise<string | null> {
+  const [row] = await db.select().from(adminConfigTable).where(eq(adminConfigTable.key, key));
   return row?.value ?? null;
 }
 
 export async function sendWhatsAppNotification(message: string): Promise<void> {
-  const apiKey = await getApiKey();
-  if (!apiKey) return;
-
-  const url = `https://api.callmebot.com/whatsapp.php?phone=${NOTIFY_PHONE}&text=${encodeURIComponent(message)}&apikey=${apiKey}`;
-
+  const phone = config.whatsappNotifyPhone ?? (await getConfigValue("whatsapp_notify_phone"))?.replace(/\D/g, "");
+  const apiKey = config.whatsappApiKey ?? (await getConfigValue("whatsapp_api_key"));
+  if (!phone || !apiKey) return;
+  const url = `https://api.callmebot.com/whatsapp.php?phone=${phone}&text=${encodeURIComponent(message)}&apikey=${encodeURIComponent(apiKey)}`;
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) {
-      console.warn("[WhatsApp] Notification failed, status:", res.status);
-    }
-  } catch (err) {
-    console.warn("[WhatsApp] Notification error:", err);
+    if (!res.ok) logger.warn({ status: res.status }, "WhatsApp notification failed");
+  } catch {
+    logger.warn("WhatsApp notification error");
   }
 }
 
-export async function notifyDeposit(opts: {
-  playerName: string;
-  amount: number;
-  ref: string;
-  method: string;
-}): Promise<void> {
-  const msg =
-    `💰 *FF Arena — New Deposit Request*\n` +
-    `Player: ${opts.playerName}\n` +
-    `Amount: ₹${opts.amount}\n` +
-    `Method: ${opts.method}\n` +
-    `Ref/UTR: ${opts.ref}\n` +
-    `⏳ Awaiting admin approval.`;
-  await sendWhatsAppNotification(msg);
+export async function notifyDeposit(opts: { amount: number; transactionId: number }): Promise<void> {
+  await sendWhatsAppNotification(
+    `FREARENA — New deposit request\nAmount: Rs ${opts.amount}\nTransaction: #${opts.transactionId}\nAwaiting admin approval.`);
 }
 
-export async function notifyWithdrawal(opts: {
-  playerName: string;
-  amount: number;
-  upiId: string;
-}): Promise<void> {
-  const msg =
-    `🏧 *FF Arena — Withdrawal Request*\n` +
-    `Player: ${opts.playerName}\n` +
-    `Amount: ₹${opts.amount}\n` +
-    `UPI ID: ${opts.upiId}\n` +
-    `⚡ Please process within 24 hours.`;
-  await sendWhatsAppNotification(msg);
+export async function notifyWithdrawal(opts: { amount: number; transactionId: number }): Promise<void> {
+  await sendWhatsAppNotification(
+    `FREARENA — Withdrawal request\nAmount: Rs ${opts.amount}\nTransaction: #${opts.transactionId}\nPlease process within 24 hours.`);
 }
