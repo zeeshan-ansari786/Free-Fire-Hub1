@@ -19,6 +19,7 @@ jobs:
         run: |
           unzip -o frearena-phase2-source-c3888be.zip
           rm frearena-phase2-source-c3888be.zip
+          rm .github/workflows/ci.yml
           rm .github/workflows/import-phase2.yml
       - name: Commit imported source
         run: |
