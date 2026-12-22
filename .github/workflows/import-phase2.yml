@@ -1,10 +1,15 @@
 name: Import FREARENA Phase 2 source
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - frearena/phase-2-premium-redesign
+    paths:
+      - .github/workflows/import-phase2.yml
 permissions:
   contents: write
 jobs:
   import:
+    if: github.ref == 'refs/heads/frearena/phase-2-premium-redesign'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
