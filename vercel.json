@@ -28,9 +28,17 @@
       "source": "/index.html"
     }
   ],
-  "installCommand": "python3 -m zipfile -e frearena-vercel-staging-source.zip . && corepack enable && corepack prepare pnpm@10.34.10 --activate && pnpm install --frozen-lockfile",
+  "installCommand": "python3 -m zipfile -e fire-arena-vercel-staging-source.zip . && corepack enable && corepack prepare pnpm@10.34.10 --activate && pnpm install --frozen-lockfile",
   "outputDirectory": "artifacts/freefire-tournament/dist/public",
   "rewrites": [
+    {
+      "destination": "/api/index.mjs",
+      "source": "/robots.txt"
+    },
+    {
+      "destination": "/api/index.mjs",
+      "source": "/sitemap.xml"
+    },
     {
       "destination": "/api/index.mjs",
       "source": "/api/(.*)"
@@ -38,6 +46,12 @@
     {
       "destination": "/index.html",
       "source": "/((?!api/|assets/).*)"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/tournament-status",
+      "schedule": "15 0 * * *"
     }
   ]
 }
